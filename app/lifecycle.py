@@ -168,6 +168,7 @@ def shape_trip(trip_row: dict, leg_rows: list, cities: dict | None = None) -> di
         "id": trip_row["id"],
         "owner_id": trip_row["owner_id"],
         "owner_name": trip_row["owner_name"],
+        "color": trip_row.get("color") or 0,
         "out": out,
         "ret": ret,
     }
@@ -179,7 +180,8 @@ def active_trips_sync() -> list[dict]:
     cutoff = _active_cutoff()
     with db.get_conn() as conn:
         trips = conn.execute(
-            "SELECT * FROM trips WHERE ends_at >= ? ORDER BY created_at DESC, id DESC",
+            "SELECT t.*, p.color FROM trips t LEFT JOIN person_colors p ON p.owner_id = t.owner_id "
+            "WHERE t.ends_at >= ? ORDER BY t.created_at DESC, t.id DESC",
             (cutoff,),
         ).fetchall()
         ids = [t["id"] for t in trips]

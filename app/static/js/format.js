@@ -64,6 +64,37 @@ export function fmtIn(ms, tz) {
   return { date: f.date.format(d), time: f.time.format(d).replace(/[\u202f\u00a0]/g, " "), ms };
 }
 
+const CLOCK = new Intl.DateTimeFormat(undefined, { timeZone: "UTC", hour: "numeric", minute: "2-digit" });
+
+/**
+ * One end of a flight on the clock the viewer picked. mode is "mine" (deviceTz),
+ * "airport" (the airport's own wall clock) or "utc" (24-hour).
+ * Returns {date: "YYYY-MM-DD", time, ms} or null. ms is null when the zone is unknown,
+ * and then every mode shows the time as it was given.
+ */
+export function clockAt(localStr, mode, deviceTz) {
+  const st = parseStamp(localStr);
+  if (!st) return null;
+  if (st.offMin != null && mode === "mine") return fmtIn(st.ms, deviceTz);
+  if (st.offMin != null && mode === "utc") {
+    const iso = new Date(st.ms).toISOString();
+    return { date: iso.slice(0, 10), time: iso.slice(11, 16), ms: st.ms };
+  }
+  const wall = Date.parse(`${st.date}T${st.time}:00Z`);
+  return { date: st.date, time: CLOCK.format(wall).replace(/[\u202f\u00a0]/g, " "), ms: st.offMin == null ? null : st.ms };
+}
+
+/**
+ * The wait between two flights in a row, in ms. Negative when the second leaves before the
+ * first lands. null when either time is unknown or the airports do not join up.
+ */
+export function layoverMs(prev, next) {
+  if (!prev || !next) return null;
+  const arr = parseUtc(prev.arr_utc), dep = parseUtc(next.dep_utc);
+  if (arr == null || dep == null || !prev.to || prev.to !== next.from) return null;
+  return dep - arr;
+}
+
 /** "YYYY-MM-DD" of the wall clock at a given UTC offset (minutes) right now. */
 export function todayAt(nowMs, offMin) {
   if (offMin == null) {

@@ -9,14 +9,14 @@
 <title>Hypertracker</title>
 <link rel="icon" href="data:,">
 <meta name="description" content="Who is flying where, and when they land.">
-<script src="static/js/theme-init.js"></script>
-<link rel="preload" href="static/wptk/fonts/Manrope-VariableFont_wght.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="static/wptk/tokens.css">
-<link rel="stylesheet" href="static/wptk/wptk.css">
-<link rel="stylesheet" href="static/css/wptk-ext.css">
-<link rel="stylesheet" href="static/css/app.css">
-<link rel="stylesheet" href="static/css/map.css">
-<link rel="stylesheet" href="static/css/form.css">
+<script src="{{ assets }}/js/theme-init.js"></script>
+<link rel="preload" href="{{ assets }}/wptk/fonts/Manrope-VariableFont_wght.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="{{ assets }}/wptk/tokens.css">
+<link rel="stylesheet" href="{{ assets }}/wptk/wptk.css">
+<link rel="stylesheet" href="{{ assets }}/css/wptk-ext.css">
+<link rel="stylesheet" href="{{ assets }}/css/app.css">
+<link rel="stylesheet" href="{{ assets }}/css/map.css">
+<link rel="stylesheet" href="{{ assets }}/css/form.css">
 </head>
 <body class="wptk">
 <a class="skip-link" href="#main">Skip to the board</a>
@@ -105,6 +105,6 @@
 <div class="sr-only" id="liveMsg" role="status" aria-live="polite"></div>
 
 <script type="application/json" id="app-config">{{ {"user": ({"id": user.id, "name": user.name} if user else none), "isAdmin": (is_admin or false), "discordEnabled": (discord_enabled or false), "gated": (gated or false), "basePath": base_path}|tojson }}</script>
-<script type="module" src="static/js/main.js"></script>
+<script type="module" src="{{ assets }}/js/main.js"></script>
 </body>
 </html>

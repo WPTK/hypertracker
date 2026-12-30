@@ -97,6 +97,7 @@ def get_conn():
 def init_db():
     with get_conn() as conn:
         migrate(conn)
+        assign_missing_colors(conn)
 
 
 # ---------------- numbered migrations (PRAGMA user_version) ----------------
@@ -179,7 +180,12 @@ def _m3_identities(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_identities_seen ON identities(last_seen)")
 
 
-MIGRATIONS = [(1, _m1_base_schema), (2, _m2_lifecycle), (3, _m3_identities)]
+def _m4_person_colors(conn):
+    """v4: the board colour of each person (filled in by assign_missing_colors)."""
+    conn.execute("CREATE TABLE person_colors (owner_id TEXT PRIMARY KEY, color INTEGER NOT NULL)")
+
+
+MIGRATIONS = [(1, _m1_base_schema), (2, _m2_lifecycle), (3, _m3_identities), (4, _m4_person_colors)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -210,6 +216,38 @@ def migrate(conn):
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
         version = number
+
+
+# --- person colours ---
+# How many colours the front end has (--p1 to --p6 in app/static/css/theme.css).
+PERSON_COLORS = 6
+
+
+def assign_color(conn, owner_id: str) -> None:
+    """Give a person a colour unless they have one: the colour the fewest people with
+    trips on file are using, lowest number first. Runs in the caller's transaction."""
+    if conn.execute("SELECT 1 FROM person_colors WHERE owner_id = ?", (owner_id,)).fetchone():
+        return
+    used = dict.fromkeys(range(PERSON_COLORS), 0)
+    for r in conn.execute(
+        "SELECT color, COUNT(*) AS n FROM person_colors "
+        "WHERE owner_id IN (SELECT owner_id FROM trips) GROUP BY color"
+    ).fetchall():
+        if r["color"] in used:
+            used[r["color"]] = r["n"]
+    color = min(used, key=lambda c: (used[c], c))
+    conn.execute("INSERT INTO person_colors (owner_id, color) VALUES (?,?)", (owner_id, color))
+
+
+def assign_missing_colors(conn) -> None:
+    """Colour everyone who has a trip but no colour, in the order they first posted. Runs at
+    every start, so trips added by a release that knew nothing of colours are covered too."""
+    owners = conn.execute(
+        "SELECT owner_id FROM trips WHERE owner_id NOT IN (SELECT owner_id FROM person_colors) "
+        "GROUP BY owner_id ORDER BY MIN(created_at), MIN(id)"
+    ).fetchall()
+    for r in owners:
+        assign_color(conn, r["owner_id"])
 
 
 # --- caches ---

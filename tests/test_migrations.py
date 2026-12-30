@@ -100,7 +100,7 @@ def test_v0_with_null_ends_at_is_backfilled(dbfile, old_columns):
     ids = make_v0(dbfile, with_old_columns=old_columns)
     assert rows(dbfile, "PRAGMA user_version")[0][0] == 0
     db.init_db()
-    assert rows(dbfile, "PRAGMA user_version")[0][0] == db.SCHEMA_VERSION == 3
+    assert rows(dbfile, "PRAGMA user_version")[0][0] == db.SCHEMA_VERSION == 4
 
     ends = {r["id"]: r["ends_at"] for r in rows(dbfile, "SELECT id, ends_at FROM trips")}
     assert all(v is not None for v in ends.values())
@@ -148,20 +148,21 @@ def test_migration_is_idempotent(dbfile):
     db.init_db()
     db.init_db()
     assert [tuple(r) for r in rows(dbfile, "SELECT * FROM trips ORDER BY id")] == before
-    assert rows(dbfile, "PRAGMA user_version")[0][0] == 3
+    assert rows(dbfile, "PRAGMA user_version")[0][0] == db.SCHEMA_VERSION
 
 
 def test_v2_database_gains_identities_table(dbfile, monkeypatch):
     make_v0(dbfile)
     with monkeypatch.context() as m:
         m.setattr(db, "MIGRATIONS", db.MIGRATIONS[:2])  # build a genuine v2 database
-        db.init_db()
+        with db.get_conn() as c:
+            db.migrate(c)
     assert rows(dbfile, "PRAGMA user_version")[0][0] == 2
     assert not rows(dbfile, "SELECT name FROM sqlite_master WHERE name = 'identities'")
     before = [tuple(r) for r in rows(dbfile, "SELECT * FROM trips ORDER BY id")]
     db.init_db()
     db.init_db()  # idempotent
-    assert rows(dbfile, "PRAGMA user_version")[0][0] == 3
+    assert rows(dbfile, "PRAGMA user_version")[0][0] == db.SCHEMA_VERSION
     cols = {r["name"]: r for r in rows(dbfile, "PRAGMA table_info(identities)")}
     assert set(cols) == {"id", "secret_hash", "created_at", "last_seen"}
     assert cols["id"]["pk"] == 1 and all(
@@ -226,3 +227,36 @@ def test_compute_ends_at_used_by_backfill_matches_runtime_rule():
         compute_ends_at([{"date_local": "2025-01-01"}], CREATED)
         == ts("2025-01-01T00:00:00") + 36 * 3600 + 86400
     )
+
+
+def test_people_get_colors_in_the_order_they_first_posted(dbfile, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(db, "MIGRATIONS", db.MIGRATIONS[:3])  # build a genuine v3 database
+        with db.get_conn() as c:
+            db.migrate(c)
+    with db.get_conn() as c:
+        for owner, created in [("second", 200), ("first", 100), ("second", 50 + 200), ("third", 300)]:
+            c.execute(
+                "INSERT INTO trips (owner_id, owner_name, created_at, ends_at) VALUES (?,?,?,?)",
+                (owner, owner, created, 9_999_999_999),
+            )
+    db.init_db()
+    db.init_db()  # idempotent
+    got = {r["owner_id"]: r["color"] for r in rows(dbfile, "SELECT * FROM person_colors")}
+    assert got == {"first": 0, "second": 1, "third": 2}
+
+
+def test_trips_posted_while_rolled_back_get_a_color_on_the_next_start(dbfile):
+    """The release before this one opens a v4 database happily but knows nothing of colors."""
+    db.init_db()
+    with db.get_conn() as c:
+        c.execute(
+            "INSERT INTO trips (owner_id, owner_name, created_at, ends_at) VALUES ('a','a',1,9999999999)"
+        )
+        db.assign_color(c, "a")
+        c.execute(
+            "INSERT INTO trips (owner_id, owner_name, created_at, ends_at) VALUES ('b','b',2,9999999999)"
+        )
+    db.init_db()
+    got = {r["owner_id"]: r["color"] for r in rows(dbfile, "SELECT * FROM person_colors")}
+    assert got == {"a": 0, "b": 1}
