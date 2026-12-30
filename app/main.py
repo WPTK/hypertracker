@@ -134,8 +134,11 @@ async def security_headers(request: Request, call_next):
     h = resp.headers
     h.setdefault("Content-Security-Policy", CSP)
     h.setdefault("X-Content-Type-Options", "nosniff")
-    if "/static/" in request.url.path:
-        h.setdefault("Cache-Control", "no-cache")  # revalidate (ETag) so a deploy is never half-cached
+    if f"/{ASSETS}/" in request.url.path and resp.status_code in (200, 304):
+        h.setdefault("Cache-Control", "public, max-age=31536000, immutable")  # the address changes instead
+    elif "/static/" in request.url.path:
+        # An address from another release is a 404 here: nobody may remember that.
+        h.setdefault("Cache-Control", "no-cache" if resp.status_code < 400 else "no-store")
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     h.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=(), usb=()")

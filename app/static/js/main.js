@@ -388,8 +388,8 @@ function renderNext(force) {
     const line = track();
     const rel = h("p", { class: "next__rel" });
     const end = (side, clock, revised, cls) => h("p", { class: `next__end${cls}` },
-      h("strong", { text: clock ? clock.time : "Time not set" }),
-      revised ? h("strong", { class: "next__now", text: revisedText(revised, clock.date) }) : null,
+      h("strong", null, timeText(clock, revised)),
+      revised && revised.date !== clock.date ? h("span", { text: dayLabel(revised.date, null) }) : null,
       h("span", { text: placeOf(leg, side) }));
     const codeOf = (side) => h("span", { class: "next__code", text: displayCode(leg[`${side}_iata`], leg[side]) || "?" });
     const mid = h("p", { class: "next__end next__mid" }, h("span", { text: dayLabel(f.day, todayOn((parseStamp(leg.dep_local) || {}).offMin)) }));
@@ -462,9 +462,10 @@ function tok(value, key) {
   return h("button", { type: "button", class: "tok", "data-tok": value, "data-key": `tok:${key}`, "aria-pressed": "false", "aria-label": `Find ${value}`, text: value });
 }
 
-/* "Now 6:57 AM", with the day when the delay runs past midnight. */
-function revisedText(clock, plannedDate) {
-  return `Now ${clock.time}${clock.date !== plannedDate ? ` ${dayLabel(clock.date, null)}` : ""}`;
+/* The time, or the planned time struck out with the new one after it. */
+function timeText(clock, revised) {
+  if (!clock) return "Time not set";
+  return revised ? [h("s", null, h("span", { class: "sr-only", text: "Was " }), clock.time), " ", revised.time] : clock.time;
 }
 
 function legEl(l, trip) {
@@ -475,9 +476,8 @@ function legEl(l, trip) {
   const line = track();
   const end = (side, code, clock, revised, cls) => h("div", { class: `leg__end${cls}` },
     code ? tok(code, `${l.key}-${side}`) : h("span", { class: "tok", text: "?" }),
-    h("p", { class: "leg__time", text: clock ? clock.time : "Time not set" }),
-    side === "to" && clock && clock.date !== l.day ? h("p", { class: "leg__late", text: dayLabel(clock.date, null) }) : null,
-    revised ? h("p", { class: "leg__late", text: revisedText(revised, clock.date) }) : null,
+    h("p", { class: "leg__time" }, timeText(clock, revised)),
+    clock && (revised || clock).date !== l.day ? h("p", { class: "leg__late", text: dayLabel((revised || clock).date, null) }) : null,
     h("p", { class: "leg__city", text: placeOf(leg, side) }));
 
   const model = leg.ac_model || leg.ac_type;

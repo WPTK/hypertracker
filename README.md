@@ -201,7 +201,7 @@ the pieces fit.
   domain, simplified in `app/static/js/land.js`.
 - **Typeface**: [Overused Grotesk](https://github.com/RandomMaerks/Overused-Grotesk) by
   RandomMaerks, SIL Open Font License 1.1, in `app/static/fonts/` with its license.
-  Copied at commit `749aa2c` (v0.5 alpha).
+  Unmodified files from release v0.5-alpha.2.
 
 This is a personal, non-commercial project. Check each provider's terms before
 other use.

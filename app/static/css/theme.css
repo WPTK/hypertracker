@@ -4,7 +4,7 @@
    Dark is the default with no attribute; light is data-theme="light".
    Every pair below is checked by tools/contrast_check.py (4.5:1 text, 3:1 borders). */
 
-@font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Roman.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 
@@ -74,9 +74,13 @@
 .c-5 { --t: var(--p6); --on: var(--p6-on); }
 /* The three light fills of the dark theme need thinner tints to keep white text readable. */
 :root:not([data-theme="light"]) :is(.c-2, .c-3, .c-5) { --mix: 20%; --mix2: 40%; }
-:is(.c-0, .c-1, .c-2, .c-3, .c-4, .c-5) {
-  --ground: color-mix(in srgb, var(--t) var(--mix), var(--card));
-  --strip: color-mix(in srgb, var(--t) var(--mix2), var(--card));
+/* Browsers without color-mix (before 2023) get plain grounds. The names keep their color. */
+:is(.c-0, .c-1, .c-2, .c-3, .c-4, .c-5) { --ground: var(--card); --strip: var(--line-faint); }
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  :is(.c-0, .c-1, .c-2, .c-3, .c-4, .c-5) {
+    --ground: color-mix(in srgb, var(--t) var(--mix), var(--card));
+    --strip: color-mix(in srgb, var(--t) var(--mix2), var(--card));
+  }
 }
 
 /* ===== Base ===== */

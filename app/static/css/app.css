@@ -22,7 +22,6 @@
 .next__code { font-size: clamp(54px, 10vw, 132px); font-weight: 600; line-height: 0.95; letter-spacing: -0.05em; padding-right: 0.05em; }
 .next__end { align-self: start; margin-top: 4px; line-height: 1.35; overflow-wrap: anywhere; }
 .next__end strong { display: block; font-size: 22px; font-weight: 700; }
-.next__end .next__now { font-size: 17px; }
 .next__end span { display: block; }
 .next__mid { text-align: center; }
 .next__to { text-align: right; }
@@ -88,6 +87,7 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
 .tok:hover { background: var(--hover); }
 .tok[aria-pressed="true"] { background: var(--text-0); color: var(--page); }
 .leg__time { margin-top: 4px; font-size: 18px; font-weight: 700; line-height: 1.25; }
+.leg__time s, .next__end s { font-weight: 400; text-decoration-thickness: 2px; }
 .leg__late { font-size: 15px; font-weight: 700; }
 .leg__city { font-size: 15px; color: var(--text-1); overflow-wrap: anywhere; }
 .leg__note { padding: 16px; }

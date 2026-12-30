@@ -184,6 +184,22 @@ def test_time_switch_changes_every_clock_and_is_remembered(make_page, base_url):
     assert errors == []
 
 
+def test_switching_clocks_drops_a_picked_day(make_page, base_url):
+    """The 30th on one clock can be the 31st on the next, so the pick cannot carry over."""
+    page, _ = make_page()
+    load(page, base_url + "/")
+    page.locator("#calendar button").first.click()
+    assert page.locator("#clearFilter").is_visible()
+    page.locator('[data-mode="utc"]').click()
+    assert page.locator("#clearFilter").is_hidden()
+    assert page.locator('#calendar button[aria-pressed="true"]').count() == 0
+    assert page.locator(".leg.is-dim").count() == 0
+    # a person is the same person on every clock
+    page.get_by_role("group", name="Show trips by").get_by_role("button", name="Alex").click()
+    page.locator('[data-mode="airport"]').click()
+    assert page.locator(".trip:visible").count() == 2
+
+
 def test_layover_and_impossible_connection(make_page, base_url, harness):
     page, _ = make_page()
     load(page, base_url + "/")
@@ -198,7 +214,7 @@ def test_layover_and_impossible_connection(make_page, base_url, harness):
     page.wait_for_selector(".trip")
     note = page.locator(".trip .alertbar").inner_text()
     assert note == "This connection may be missed. UA100 is now due in Atlanta 1h after DL1200 leaves."
-    assert page.locator(".leg__late", has_text="Now ").count() == 1
+    assert page.locator(".leg__time s").count() == 1
 
 
 def test_focus_preserved_and_filter_auto_clears(make_page, base_url, harness):

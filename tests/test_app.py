@@ -460,7 +460,10 @@ def test_page_and_its_files_change_address_together(client, monkeypatch, tmp_pat
         assert link.startswith(main_mod.ASSETS + "/"), (
             link
         )  # nothing a CDN could still hold from last release
-        assert client.get("/" + link).status_code == 200, link
+        r = client.get("/" + link)
+        assert r.status_code == 200 and "immutable" in r.headers["cache-control"], link
+    old = client.get("/static/0123456789ab/js/main.js")  # another release's address
+    assert old.status_code == 404 and old.headers["cache-control"] == "no-store"
     # modules only import relatively, so the version in the address reaches every one of them
     for js in (main_mod.STATIC_DIR / "js").glob("*.js"):
         for target in re.findall(
