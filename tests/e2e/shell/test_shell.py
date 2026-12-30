@@ -63,7 +63,7 @@ def test_content_of_legs(make_page, base_url):
     first = page.locator(".leg").first
     txt = first.inner_text()
     assert "DEN" in txt and "JAX" in txt and "Denver" in txt and "Jacksonville" in txt
-    assert "lands in" in txt
+    assert " left" in txt
     assert "Boeing 737-900" in txt and "6 yrs" in txt and "N841DN" in txt
     # FlightAware: only where fa_url exists, accessible name, safe attrs
     fa = page.get_by_role("link", name="FlightAware for DL1200").first
@@ -193,6 +193,12 @@ def test_layover_and_impossible_connection(make_page, base_url, harness):
     page.wait_for_selector(".trip")
     note = page.locator(".trip .alertbar").inner_text()
     assert note == "Check the date on DL1200. It leaves Atlanta 24h before UA100 lands there."
+    harness(mode="late_arrival")
+    page.reload()
+    page.wait_for_selector(".trip")
+    note = page.locator(".trip .alertbar").inner_text()
+    assert note == "This connection may be missed. UA100 is now due in Atlanta 1h after DL1200 leaves."
+    assert page.locator(".leg__late", has_text="Now ").count() == 1
 
 
 def test_focus_preserved_and_filter_auto_clears(make_page, base_url, harness):

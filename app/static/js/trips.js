@@ -1,5 +1,5 @@
 /* What the board shows, worked out from /api/trips. Pure: no DOM, no state. */
-import { clockAt, displayCode, layoverMs, parseUtc, relativeText } from "./format.js";
+import { clockAt, displayCode, layoverMs, parseUtc, relativeText, revisedAt } from "./format.js";
 
 const DAY = 86400000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -24,12 +24,21 @@ export function buildTrips(trips, now, mode, deviceTz) {
         return {
           key: `${t.id}-${dir}-${leg.seq}`, leg, dep,
           arr: clockAt(leg.arr_local, mode, deviceTz),
+          depNow: revisedAt(leg.dep_local, leg.dep_utc, leg.dep_utc_est, mode, deviceTz),
+          arrNow: revisedAt(leg.arr_local, leg.arr_utc, leg.arr_utc_est, mode, deviceTz),
           day: dep ? dep.date : leg.date_local || "",
-          prev: legs[i - 1] || null, gap: layoverMs(legs[i - 1], leg),
+          prev: legs[i - 1] || null, gap: layoverMs(legs[i - 1], leg), gapNow: layoverMs(legs[i - 1], leg, true),
         };
       }),
     }));
     if (!dirs.length) continue;
+    /* A stay between the way out and the way back is not a layover, but a return that leaves
+       before the way out lands is a mistake worth showing. */
+    if (dirs.length > 1) {
+      const prev = dirs[0].legs[dirs[0].legs.length - 1].leg, first = dirs[1].legs[0];
+      const gap = layoverMs(prev, first.leg);
+      if (gap != null && gap < 0) Object.assign(first, { prev, gap });
+    }
     const all = dirs.flatMap((d) => d.legs);
     const days = all.flatMap((l) => [l.day, l.arr && l.arr.date]).filter(Boolean).sort();
     let order = Infinity;

@@ -18,10 +18,11 @@
 .next__title { margin-bottom: 6px; font-size: 16px; font-weight: 600; }
 .next__who { font-size: 52px; font-weight: 700; line-height: 1.05; letter-spacing: -0.04em; overflow-wrap: anywhere; }
 .next__rel { margin-top: 6px; font-size: 20px; font-weight: 600; }
-.next__route { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; column-gap: clamp(14px, 3vw, 36px); align-items: center; }
+.next__route { display: grid; grid-template-columns: minmax(0, auto) minmax(40px, 1fr) minmax(0, auto); column-gap: clamp(14px, 3vw, 36px); align-items: center; }
 .next__code { font-size: clamp(54px, 10vw, 132px); font-weight: 600; line-height: 0.95; letter-spacing: -0.05em; padding-right: 0.05em; }
-.next__end { align-self: start; margin-top: 4px; line-height: 1.35; }
+.next__end { align-self: start; margin-top: 4px; line-height: 1.35; overflow-wrap: anywhere; }
 .next__end strong { display: block; font-size: 22px; font-weight: 700; }
+.next__end .next__now { font-size: 17px; }
 .next__end span { display: block; }
 .next__mid { text-align: center; }
 .next__to { text-align: right; }
@@ -30,14 +31,15 @@
 
 /* The line between two airports: a label above it, and how far along the flight is. */
 .track { position: relative; height: 2px; background: currentColor; }
-.track__label { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: 14px; line-height: 1.2; }
+.track__label { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; font-size: 14px; line-height: 1.2; white-space: nowrap; }
 .track__done { position: absolute; left: 0; top: -4px; height: 10px; background: currentColor; }
 
 /* ===== Filters ===== */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 22px; padding-bottom: 16px; }
-.filters__people { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters__people { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.filters__people .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .filters__status { font-size: 15px; color: var(--text-1); }
-.seg { display: flex; }
+.seg { display: flex; flex-wrap: wrap; }
 .seg .chip + .chip { margin-left: -1px; }
 .seg--time { margin-left: auto; }
 
@@ -67,7 +69,7 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
 .trip__who { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; background: var(--t); color: var(--on); }
 .trip__who h3 { font-size: 42px; line-height: 1; letter-spacing: -0.04em; overflow-wrap: anywhere; }
 .trip__dates { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
-.trip__route { font-size: 17px; line-height: 1.35; }
+.trip__route { min-width: 0; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
 .trip__tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .trip__tools .btn { border-color: currentColor; background: transparent; color: inherit; }
 .trip__dirs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 18px 20px; padding: 18px 20px 20px; }
@@ -78,7 +80,7 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
 /* ===== One flight ===== */
 .leg { background: var(--card); }
 .leg__top { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 40px; padding: 4px 16px; background: var(--strip); font-weight: 700; }
-.leg__mid { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; column-gap: 16px; padding: 14px 16px 12px; }
+.leg__mid { display: grid; grid-template-columns: minmax(0, auto) minmax(40px, 1fr) minmax(0, auto); column-gap: 16px; padding: 14px 16px 12px; }
 .leg__end--to { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
 .leg__mid .track { margin-top: 20px; color: var(--t); }
 .leg__mid .track__label { color: var(--text-0); }
@@ -87,7 +89,7 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
 .tok[aria-pressed="true"] { background: var(--text-0); color: var(--page); }
 .leg__time { margin-top: 4px; font-size: 18px; font-weight: 700; line-height: 1.25; }
 .leg__late { font-size: 15px; font-weight: 700; }
-.leg__city { font-size: 15px; color: var(--text-1); }
+.leg__city { font-size: 15px; color: var(--text-1); overflow-wrap: anywhere; }
 .leg__note { padding: 16px; }
 .leg__foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; min-height: 40px; margin: 0 16px; padding: 5px 0; border-top: 1px solid var(--line-faint); font-size: 15px; color: var(--text-1); }
 

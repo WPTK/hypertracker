@@ -85,12 +85,25 @@ export function clockAt(localStr, mode, deviceTz) {
 }
 
 /**
- * The wait between two flights in a row, in ms. Negative when the second leaves before the
- * first lands. null when either time is unknown or the airports do not join up.
+ * The new time of a flight end that has moved by five minutes or more, on the clock in use,
+ * or null. local is the scheduled local time, utc the same moment, est the revised one.
  */
-export function layoverMs(prev, next) {
+export function revisedAt(local, utc, est, mode, deviceTz) {
+  const st = parseStamp(local), was = parseUtc(utc), now = parseUtc(est);
+  if (!st || st.offMin == null || was == null || now == null || Math.abs(now - was) < 5 * 60000) return null;
+  const wall = new Date(now + st.offMin * 60000).toISOString();
+  const zone = `${st.offMin < 0 ? "-" : "+"}${new Date(Math.abs(st.offMin) * 60000).toISOString().slice(11, 16)}`;
+  return clockAt(`${wall.slice(0, 10)} ${wall.slice(11, 16)}${zone}`, mode, deviceTz);
+}
+
+/**
+ * The wait between two flights in a row, in ms. Negative when the second leaves before the
+ * first lands. null when either time is unknown or the airports do not join up. As planned,
+ * or with the latest estimates when revised is true.
+ */
+export function layoverMs(prev, next, revised = false) {
   if (!prev || !next) return null;
-  const arr = parseUtc(prev.arr_utc), dep = parseUtc(next.dep_utc);
+  const arr = parseUtc((revised && prev.arr_utc_est) || prev.arr_utc), dep = parseUtc((revised && next.dep_utc_est) || next.dep_utc);
   if (arr == null || dep == null || !prev.to || prev.to !== next.from) return null;
   return dep - arr;
 }

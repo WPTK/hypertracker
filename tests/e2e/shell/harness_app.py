@@ -188,6 +188,8 @@ def payload(mode: str):
     elif mode == "bad_connection":
         early = flight("out", 1, "DL1200", "KATL", "KDEN", 15 * H, 4 * H, -4, -6, now)
         trips[1]["out"] = [alex2_a, early]
+    elif mode == "late_arrival":
+        alex2_a["arr_utc_est"] = _fmt(now + 41 * H, 0, False)
     elif mode == "no_air":
         alex_out["live_state"] = None
     return {

@@ -85,7 +85,8 @@ def call(fn: str, *args):
         capture_output=True,
         text=True,
         check=True,
-        env={**os.environ, "LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"},
+        # far from UTC, so code that leans on the machine's own zone shows up in CI too
+        env={**os.environ, "LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8", "TZ": "Pacific/Auckland"},
     )
     return json.loads(out.stdout)
 

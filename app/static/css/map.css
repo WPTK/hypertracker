@@ -8,10 +8,10 @@
 .map__route.is-on { stroke-width: 6; }
 .map__route.is-off { stroke-width: 1.5; stroke-dasharray: 5 6; }
 
-.map__pin { position: absolute; width: 0; height: 0; padding: 0; border: 0; background: none; color: var(--text-0); cursor: pointer; }
-.map__pin::before { content: ""; position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; }
-.map__dot { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; border: 3px solid var(--text-0); border-radius: 50%; background: var(--card); }
-.map__code { position: absolute; padding: 0 3px; background: var(--card); font-size: 16px; font-weight: 700; line-height: 20px; }
+/* The button is a 28px square on the airport; the dot and the code are placed from its middle. */
+.map__pin { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; padding: 0; border: 0; background: none; color: var(--text-0); cursor: pointer; }
+.map__dot { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border: 3px solid var(--text-0); border-radius: 50%; background: var(--card); }
+.map__code { position: absolute; margin: 14px 0 0 14px; padding: 0 3px; background: var(--card); font-size: 16px; font-weight: 700; line-height: 20px; }
 .map__pin.is-off .map__code { font-weight: 400; }
 .map__pin:hover .map__code { text-decoration: underline; }
 .map__pin[aria-pressed="true"] .map__code { background: var(--text-0); color: var(--page); }
@@ -23,7 +23,7 @@
 .map__key { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; margin-top: 16px; }
 .map__trip { display: flex; flex-direction: column; gap: 2px; padding: 0 0 14px; border: 0; background: var(--ground); color: var(--text-0); text-align: left; cursor: pointer; }
 .map__trip b { width: 100%; margin-bottom: 10px; padding: 8px 16px; background: var(--t); color: var(--on); font-size: 26px; line-height: 1.15; letter-spacing: -0.03em; overflow-wrap: anywhere; }
-.map__trip span { padding: 0 16px; }
+.map__trip span { width: 100%; padding: 0 16px; overflow-wrap: anywhere; }
 .map__trip b + span { font-weight: 600; }
 .map__trip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .map__trip[aria-pressed="true"] { outline: 4px solid var(--text-0); }

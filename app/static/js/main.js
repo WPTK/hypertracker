@@ -169,6 +169,9 @@ async function start() {
     } catch (_) { tripForm = null; }
   }
   load();
+  /* Fetch the map now, not when it is first opened: a tab left open across a release would
+     ask for a file that is no longer there. */
+  import("./map.js").catch(() => { /* ensureMap() reports it if the map is opened */ });
   setInterval(refreshTimes, 30000);
 }
 
@@ -353,7 +356,7 @@ function updateTrack(rec, leg, now) {
   const dep = depMs(leg), arr = arrMs(leg);
   const flying = isAirborne(leg) && dep != null && arr != null;
   const total = parseUtc(leg.arr_utc) - parseUtc(leg.dep_utc);
-  setText(rec.label, flying ? relativeText(leg, now) : leg.arr_utc && leg.dep_utc && total > 0 ? duration(total) : "");
+  setText(rec.label, flying ? (arr > now ? `${duration(arr - now)} left` : "Due now") : leg.arr_utc && leg.dep_utc && total > 0 ? duration(total) : "");
   rec.done.hidden = !flying;
   if (flying) rec.done.style.width = `${Math.round(100 * Math.min(1, Math.max(0, (now - dep) / (arr - dep))))}%`;
 }
@@ -384,8 +387,10 @@ function renderNext(force) {
     const { leg, trip } = f;
     const line = track();
     const rel = h("p", { class: "next__rel" });
-    const end = (side, clock, cls) => h("p", { class: `next__end${cls}` },
-      h("strong", { text: clock ? clock.time : "Time not set" }), h("span", { text: placeOf(leg, side) }));
+    const end = (side, clock, revised, cls) => h("p", { class: `next__end${cls}` },
+      h("strong", { text: clock ? clock.time : "Time not set" }),
+      revised ? h("strong", { class: "next__now", text: revisedText(revised, clock.date) }) : null,
+      h("span", { text: placeOf(leg, side) }));
     const codeOf = (side) => h("span", { class: "next__code", text: displayCode(leg[`${side}_iata`], leg[side]) || "?" });
     const mid = h("p", { class: "next__end next__mid" }, h("span", { text: dayLabel(f.day, todayOn((parseStamp(leg.dep_local) || {}).offMin)) }));
     const link = identLink(leg, "next");
@@ -398,7 +403,7 @@ function renderNext(force) {
         h("p", { class: "next__who", text: trip.name }), rel),
       h("div", { class: "next__route" },
         codeOf("from"), line.el, codeOf("to"),
-        end("from", f.dep, ""), mid, end("to", f.arr, " next__to")),
+        end("from", f.dep, f.depNow, ""), mid, end("to", f.arr, f.arrNow, " next__to")),
       rest.length ? h("ul", { class: "next__more" }, rest.map((r) => r.el)) : null));
     nextRec = { leg, rel, line, rest };
   }
@@ -442,17 +447,24 @@ function tripSummary(leg) {
   return leg.flight_no || "trip";
 }
 
-/* Between two flights: how long the stop is, or a warning when the dates cannot be right. */
+/* Between two flights: how long the stop is, or a warning when the dates cannot be right or
+   a delay means the next flight leaves first. */
 function stopEl(l) {
   if (l.gap == null) return null;
   const city = placeOf(l.leg, "from");
-  if (l.gap >= 0) return h("li", { class: "legs__stop", text: `${duration(l.gap)} in ${city}` });
   const a = l.leg.flight_no || "this flight", b = l.prev.flight_no || "the flight before it";
+  if (l.gap >= 0 && l.gapNow >= 0) return h("li", { class: "legs__stop", text: `${duration(l.gapNow)} in ${city}` });
+  if (l.gap >= 0) return h("li", { class: "alertbar", text: `This connection may be missed. ${b} is now due in ${city} ${duration(-l.gapNow)} after ${a} leaves.` });
   return h("li", { class: "alertbar", text: `Check the date on ${a}. It leaves ${city} ${duration(-l.gap)} before ${b} lands there.` });
 }
 
 function tok(value, key) {
   return h("button", { type: "button", class: "tok", "data-tok": value, "data-key": `tok:${key}`, "aria-pressed": "false", "aria-label": `Find ${value}`, text: value });
+}
+
+/* "Now 6:57 AM", with the day when the delay runs past midnight. */
+function revisedText(clock, plannedDate) {
+  return `Now ${clock.time}${clock.date !== plannedDate ? ` ${dayLabel(clock.date, null)}` : ""}`;
 }
 
 function legEl(l, trip) {
@@ -461,10 +473,11 @@ function legEl(l, trip) {
   const dayEl = h("span", { class: "leg__day" });
   const statusEl = h("span", { class: "status" });
   const line = track();
-  const end = (side, code, clock, cls) => h("div", { class: `leg__end${cls}` },
+  const end = (side, code, clock, revised, cls) => h("div", { class: `leg__end${cls}` },
     code ? tok(code, `${l.key}-${side}`) : h("span", { class: "tok", text: "?" }),
     h("p", { class: "leg__time", text: clock ? clock.time : "Time not set" }),
     side === "to" && clock && clock.date !== l.day ? h("p", { class: "leg__late", text: dayLabel(clock.date, null) }) : null,
+    revised ? h("p", { class: "leg__late", text: revisedText(revised, clock.date) }) : null,
     h("p", { class: "leg__city", text: placeOf(leg, side) }));
 
   const model = leg.ac_model || leg.ac_type;
@@ -475,7 +488,7 @@ function legEl(l, trip) {
   const el = h("li", { class: "leg", "data-leg": l.key },
     h("div", { class: "leg__top" }, dayEl, identLink(leg, `fa:${l.key}`)),
     from || to
-      ? h("div", { class: "leg__mid" }, end("from", from, l.dep, ""), line.el, end("to", to, l.arr, " leg__end--to"))
+      ? h("div", { class: "leg__mid" }, end("from", from, l.dep, l.depNow, ""), line.el, end("to", to, l.arr, l.arrNow, " leg__end--to"))
       : h("p", { class: "leg__note", text: leg.unverified ? "This flight is not in the schedule, so the airports are unconfirmed." : "Airports not confirmed yet." }),
     h("div", { class: "leg__foot" }, h("span", { class: "leg__ac" }, h("span", { class: "sr-only", text: "Aircraft: " }), ac), statusEl));
   legRecs.push({ el, l, trip, dayEl, line, statusEl });
@@ -603,7 +616,7 @@ async function ensureMap() {
   } catch (_) {
     const panel = $("mapPanel");
     if (!panel.querySelector(".notice")) {
-      panel.append(h("p", { class: "notice", role: "alert", text: "The map didn't load. The board still works." }));
+      panel.append(h("p", { class: "notice", role: "alert", text: "The map didn't load. Reload the page to try again. The board still works." }));
     }
   }
   return map;

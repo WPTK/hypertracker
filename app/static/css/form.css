@@ -61,6 +61,7 @@ html.has-dialog { overflow: hidden; }
 .tf-linkrow { display: flex; gap: 10px; }
 .tf-link { flex: 1 1 auto; min-width: 0; font-size: 14px; }
 
+@media (max-width: 359px) { .tf-row__fields { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) {
   .tf-dialog { width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; }
   .tf-dialog--small { width: calc(100vw - 2rem); height: auto; margin: auto; }

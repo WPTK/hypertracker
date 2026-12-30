@@ -145,6 +145,32 @@ def test_calendar_marks_flights_and_days_away():
     assert [d["n"] for d in weeks[3] if d["flyers"]] == [17]
 
 
+def test_a_delay_shows_the_new_time_on_every_clock():
+    late = {**OUT, "dep_utc_est": "2027-01-10 17:45Z", "arr_utc_est": "2027-01-11 14:33Z"}
+    now = "(({depNow: d, arrNow: a}) => [d && [d.date, d.time], a])(v[0].legs[0])"
+    # 22:30 in Perth becomes 01:45 the next day; three minutes on arrival is not worth a line
+    assert run(now, [trip(1, "macd", [late])], "airport") == [["2027-01-11", "1:45 AM"], None]
+    assert run(now, [trip(1, "macd", [late])], "mine") == [["2027-01-10", "12:45 PM"], None]
+    assert run(now, [trip(1, "macd", [late])], "utc") == [["2027-01-10", "17:45"], None]
+    assert run(now, [trip(1, "macd", [OUT])]) == [None, None]
+
+
+def test_a_delay_can_break_a_connection():
+    second = {**BACK, "dep_utc": "2027-01-11 16:00Z", "arr_utc": "2027-01-12 06:00Z", "seq": 1}
+    gaps = "((l) => [l.gap, l.gapNow])(v[0].legs[1])"
+    hour = 3600 * 1000
+    assert run(gaps, [trip(1, "macd", [OUT, second])]) == [1.5 * hour, 1.5 * hour]
+    late = {**OUT, "arr_utc_est": "2027-01-11 17:00Z"}
+    assert run(gaps, [trip(1, "macd", [late, second])]) == [1.5 * hour, -1 * hour]
+
+
+def test_return_before_arrival_is_flagged_but_a_stay_is_not():
+    gaps = "v[0].dirs.map((d) => d.legs.map((l) => l.gap))"
+    assert run(gaps, [trip(1, "macd", [OUT], [BACK])]) == [[None], [None]]
+    early = {**BACK, "dep_utc": "2027-01-11 08:30Z"}
+    assert run(gaps, [trip(1, "macd", [OUT], [early])]) == [[None], [-6 * 3600 * 1000]]
+
+
 def test_trip_with_no_times_still_has_a_place():
     manual = {"seq": 0, "from": "KDEN", "to": "KJAX", "date_local": "2027-03-01", "manual": True}
     assert run("[v[0].first, v[0].last, v[0].legs[0].dep]", [trip(1, "dana", [manual])]) == [
