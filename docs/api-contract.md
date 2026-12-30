@@ -6,7 +6,7 @@ Single source of truth for the parallel upgrade work. If you need to change it, 
 - Retention: board hides a trip at `ends_at + BOARD_GRACE_HOURS` (8h). Hard delete at `ends_at + RETENTION_DAYS` (3 days). Env names: `TRIP_GRACE_HOURS` (existing), `TRIP_PURGE_DAYS` (existing, default becomes 3).
 - `ends_at` is NOT NULL. Per leg: `arr_utc` if known, else end of `date_local` (UTC) + 36h. Trip `ends_at` = max over ALL legs.
 - Date is optional in the UI/API: a missing date defaults to today (UTC date) via `app.validation.validate_leg_date`. Adding a flight must never fail for lack of a date.
-- Map: keep Leaflet + OpenStreetMap tiles (small friends-only board; owner accepts the usage). Vendor Leaflet locally, fail gracefully, theme-aware. MapLibre only if Leaflet cannot work.
+- Map: drawn in the browser from a bundled land outline. No tiles, no map library, no requests to other sites.
 - Airborne check stays, plus an explicit on-ground state.
 - Design system: WPTK Design System (Midnight Modern). Gaps (buttons, inputs, chips, status colours, dialog) are built LOCALLY in the app and proposed to the owner; the DS artifact is NOT modified.
 - No new build step. Vanilla ES modules. Python 3.11, FastAPI, SQLite, pytest.
@@ -21,7 +21,7 @@ Supports `ETag` / `If-None-Match` (304 when unchanged; ETag covers trips + live 
 ```json
 {
   "trips": [{
-    "id": 12, "owner_id": "<hashed>", "owner_name": "Alex",
+    "id": 12, "owner_id": "<hashed>", "owner_name": "Alex", "color": 0,
     "out": [Leg], "ret": [Leg]
   }],
   "me": "<hashed owner id>|null", "is_admin": false,
@@ -85,12 +85,13 @@ Malformed bodies are 400 (never 500). Pydantic validation errors are converted t
 ## Frontend module layout (static, ES modules, no build)
 ```
 app/static/
-  css/app.css        (shell, board, layout; imports wptk)       owner: shell agent
-  css/wptk-ext.css   (local DS extensions: buttons, inputs, chips, status, dialog)  owner: shell agent
+  css/theme.css      tokens, person colors, type, buttons, chips, fields, status, dialog
+  css/app.css        (shell, board, layout)                     owner: shell agent
   css/map.css        owner: map agent
   css/form.css       owner: form agent
-  wptk/              vendored DS: tokens.css, bundle subset, VERSION, fonts/   owner: shell agent
-  vendor/leaflet/    vendored Leaflet 1.9.4                      owner: map agent
+  fonts/             Overused Grotesk (OFL)
+  js/trips.js        what the board, calendar and map show; pure, no DOM
+  js/land.js         land outline for the map
   js/main.js         entry (type=module): state, polling, board render, filters, theme, nav wiring   owner: shell agent
   js/api.js          owner: shell agent
   js/identity.js     owner: form agent
@@ -101,14 +102,14 @@ app/static/
 
 `js/identity.js` exports: `identity()` (`{uid, name, secret}`), `saveIdentity(uid, name, secret?)`, `manageToken(tripId)`, `rememberManage(tripId, token)`, `forgetManage(tripId)`, `pruneManage(liveTripIds:Set)`, `canManage(ownerId, tripId, {me, isAdmin})`, `proofToken()` (identity secret, else best manage token), `seedFromFragment()` (reads `#manage=<trip>.<token>`, validates `^\d+$`, stores, strips the fragment, returns {tripId}|null).
 
-`js/map.js` exports: `createMap(containerEl, {onSelectCode(code)}) -> {update(trips, filter), setTheme('dark'|'light'), show(), hide(), destroy()}`. `filter` = `{tok: string|null, date: string|null}`. Handles missing Leaflet / tile failure with a visible message and never throws.
+`js/map.js` exports: `createMap(containerEl, {onSelectCode(code)}) -> {update(trips, {now, tok, hits}), show(), hide(), destroy()}`. `trips` is `buildTrips()` output from `js/trips.js`; `hits` is a Set of flight keys to stand out, or null.
 
 `js/tripForm.js` exports: `createTripForm({user, getTrips, onSaved()}) -> {openNew(), openEdit(tripId), openConfirmRemove(tripId)}`. It creates and owns its own `<dialog>` elements (appended to `document.body`). `user` = `{id,name}|null`.
 
 `js/main.js` wires them: a `#openAdd` button calls `openNew()`; each trip's edit/remove buttons call `openEdit(id)` / `openConfirmRemove(id)`.
 
-## CSS class API (defined by the shell agent in wptk-ext.css; the others may use them)
-`.btn`, `.btn--primary`, `.btn--ghost`, `.btn--danger`, `.btn--sm`, `.input` (text/date/select), `.field`, `.field__label`, `.field__hint`, `.field__error`, `.chip` (+ `.is-active`), `.status` with modifiers `.status--airborne`, `.status--ground`, `.status--scheduled`, `.status--landed`, `.status--delayed`, `.status--cancelled`, `.status--unverified`, `.dialog` (on `<dialog>`), `.sr-only`, `.surface`, `.is-hidden`. Themes: `<html data-theme="light">` for Daylight; absent/`dark` is Midnight (DS convention). Body class `wptk`.
+## CSS class API (defined in theme.css)
+`.btn`, `.btn--primary`, `.btn--ghost`, `.btn--danger`, `.btn--sm`, `.input` (text/date/select), `.field`, `.field__label`, `.field__hint`, `.field__error`, `.chip` (+ `.is-active`), `.status` with modifiers `.status--airborne`, `.status--ground`, `.status--scheduled`, `.status--landed`, `.status--delayed`, `.status--cancelled`, `.status--unverified`, `.dialog` (on `<dialog>`), `.alertbar`, `.swatch`, `.sr-only`. `.c-0` to `.c-5` set a person's color. Themes: `<html data-theme="light">` is light; no attribute is dark.
 
 ## Quality bar for every agent
 - Tests: add/extend pytest; whole suite must pass: `cd <worktree> && python -m pytest -q`.
@@ -120,6 +121,6 @@ app/static/
 ## Addendum: shared knobs, template and security contract
 - `app/netutil.py: client_ip(request)` exists (peer address). Backend core extends it with trusted-proxy handling; everyone else only calls it.
 - New config names (backend core adds them to `config.py` with exactly these defaults; the resolution agent reads them with `getattr(config, NAME, default)`): `FLIGHT_CACHE_TTL_PAST=2592000`, `FLIGHT_CACHE_TTL_NEAR=21600`, `FLIGHT_NEGATIVE_TTL=600`, `FLIGHT_WINDOW_PAST_DAYS=2`, `FLIGHT_WINDOW_FUTURE_DAYS=330`, `UPSTREAM_TIMEOUT=8`, `RESOLVE_DEADLINE=20`, `RESOLVE_CONCURRENCY=3`, `AERODATABOX_AUTH=rapidapi` (`rapidapi`|`apimarket`), `PREVIEW_RATE_LIMIT=60`, `PREVIEW_RATE_WINDOW=600`, `MAX_REFRESH_PER_DAY=40`, `TRUSTED_PROXY=none` (`none`|`cloudflare`|`nginx`), `TRIP_PURGE_DAYS=3`.
-- Template/CSP: no inline executable scripts and no inline event handlers. The page passes config via `<script type="application/json" id="app-config">` (keys: `user`, `isAdmin`, `discordEnabled`, `gated`, `basePath`). Template context from `main.py` stays: `user, is_admin, discord_enabled, gated, base_path`. Only same-origin scripts/styles/fonts; images may also load from `https://*.tile.openstreetmap.org`. Backend core sets `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://discord.com`.
+- Template/CSP: no inline executable scripts and no inline event handlers. The page passes config via `<script type="application/json" id="app-config">` (keys: `user`, `isAdmin`, `discordEnabled`, `gated`, `basePath`). Template context from `main.py` stays: `user, is_admin, discord_enabled, gated, base_path`. Only same-origin scripts, styles, fonts and images. Backend core sets `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://discord.com`.
 - Logout is `POST logout` (form post, 303 back to the board). Login stays `GET login`; when Discord is not configured `GET login` redirects to `./?auth=unavailable`.
 - Auth module (`app/auth.py`, owner: auth agent): adds `DiscordError(Exception)`, `is_configured() -> bool`; `exchange_code(code)` raises `DiscordError` on any non-2xx / non-dict / missing-id response; `login_url(state)` requests scope `identify guilds` only when `DISCORD_GUILD_ID` is set (else `identify`) and uses `prompt=none`; guild list is paged so >200 guilds work.

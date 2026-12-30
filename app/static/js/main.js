@@ -48,7 +48,6 @@ function announce(msg) {
 }
 
 /* ---------- theme ---------- */
-let map = null;
 function currentTheme() {
   return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
 }
@@ -66,7 +65,6 @@ function setTheme(theme) {
   else document.documentElement.removeAttribute("data-theme");
   try { localStorage.setItem(THEME_KEY, theme); } catch (_) { /* storage blocked */ }
   syncThemeUi();
-  if (map) { try { map.setTheme(theme); } catch (_) { /* map must never break the page */ } }
 }
 const themeToggle = $("themeToggle");
 if (themeToggle) themeToggle.addEventListener("click", () => setTheme(currentTheme() === "light" ? "dark" : "light"));
@@ -140,6 +138,8 @@ const state = {
 const noFilter = () => ({ tok: null, date: null, who: null });
 let identity = null;
 let tripForm = null;
+
+let map = null;
 
 const boardEl = $("board");
 
@@ -298,7 +298,7 @@ let tripEls = [];     // {el, trip}
 
 function activeKey() {
   const a = document.activeElement;
-  if (!a || !a.closest || !a.closest("#boardPanel")) return null;
+  if (!a || !a.closest || !a.closest("#boardPanel, #filters, #next")) return null;
   return a.getAttribute("data-key");
 }
 function findByKey(key) {
@@ -378,7 +378,7 @@ function renderNext(force) {
   const key = airborne + flights.map((f) => f.key).join();
   if (force || key !== nextKey) {
     nextKey = key;
-    sec.hidden = !flights.length;
+    sec.hidden = !flights.length || state.view === "map";
     if (!flights.length) { nextRec = null; sec.replaceChildren(); return; }
     const [f, ...more] = flights;
     const { leg, trip } = f;
@@ -588,81 +588,38 @@ function toggleTok(code) {
 function toggleDate(d) { setFilter(state.filter.date === d ? {} : { date: d }); }
 
 /* ---------- map ---------- */
-let mapMod = null;
-let mapDirty = true;
-
-function allLegs() {
-  const out = [];
-  if (state.data) for (const t of state.data.trips) out.push(...(t.out || []), ...(t.ret || []));
-  return out;
-}
-/* The map matches airport filters on ICAO codes, so translate a displayed IATA code. */
-function mapFilter() {
-  const f = state.filter;
-  let tok = f.tok;
-  if (tok) {
-    const up = tok.toUpperCase();
-    for (const l of allLegs()) {
-      if (l.from_iata && l.from_iata.toUpperCase() === up && l.from) { tok = l.from; break; }
-      if (l.to_iata && l.to_iata.toUpperCase() === up && l.to) { tok = l.to; break; }
-    }
-  }
-  return { tok, date: f.date };
-}
-/* The map hands back ICAO codes or flight numbers; show what the board shows. */
-function displayFor(code) {
-  const up = String(code).toUpperCase();
-  for (const l of allLegs()) {
-    if (l.from && l.from.toUpperCase() === up) return displayCode(l.from_iata, l.from);
-    if (l.to && l.to.toUpperCase() === up) return displayCode(l.to_iata, l.to);
-  }
-  return String(code);
-}
-
 function syncMap() {
-  if (!map || !state.data) { mapDirty = true; return; }
-  if (state.view !== "map") { mapDirty = true; return; }
-  try { map.update(state.data.trips, mapFilter()); mapDirty = false; } catch (_) { /* ignore */ }
+  if (!map || state.view !== "map" || !state.data) return;
+  const { tok, date, who } = state.filter;
+  const hits = tok || date || who ? new Set(legRecs.filter((r) => legMatches(r, state.filter)).map((r) => r.l.key)) : null;
+  map.update(view, { now: nowMs(), tok, hits });
 }
 
 async function ensureMap() {
   if (map) return map;
   try {
-    mapMod = mapMod || await import("./map.js");
-    map = mapMod.createMap($("map"), {
-      onSelectCode: (code) => { if (code) toggleTok(displayFor(code)); },
-      onSelectDate: (d) => {
-        const cur = state.filter.date;
-        if ((d || null) !== cur) setFilter(d ? { date: d } : {});
-      },
-    });
-    map.setTheme(currentTheme());
+    const mod = await import("./map.js");
+    map = map || mod.createMap($("map"), { onSelectCode: toggleTok });
   } catch (_) {
-    map = null;
     const panel = $("mapPanel");
-    if (panel && !panel.querySelector(".notice")) {
+    if (!panel.querySelector(".notice")) {
       panel.append(h("p", { class: "notice", role: "alert", text: "The map didn't load. The board still works." }));
     }
   }
   return map;
 }
 
-async function setView(view) {
-  state.view = view;
-  const isMap = view === "map";
+async function setView(next) {
+  state.view = next;
+  const isMap = next === "map";
   $("viewBoard").setAttribute("aria-pressed", String(!isMap));
   $("viewMap").setAttribute("aria-pressed", String(isMap));
   $("boardPanel").hidden = isMap;
+  $("timeMode").hidden = isMap;
+  $("next").hidden = isMap || !nextRec;
   $("mapPanel").hidden = !isMap;
-  if (isMap) {
-    const m = await ensureMap();
-    if (m && state.view === "map") {
-      try { m.setTheme(currentTheme()); m.show(); } catch (_) { /* ignore */ }
-      syncMap();
-    }
-  } else if (map) {
-    try { map.hide(); } catch (_) { /* ignore */ }
-  }
+  if (!isMap) { if (map) map.hide(); return; }
+  if (await ensureMap() && state.view === "map") { map.show(); syncMap(); }
 }
 
 /* ---------- static handlers ---------- */
@@ -672,9 +629,8 @@ function wireStaticHandlers() {
   $("clearFilter").addEventListener("click", () => {
     setFilter({});
     /* Clear hides itself, so hand focus to a stable control. */
-    const first = boardEl.querySelector("button.tok");
-    if (first) first.focus({ preventScroll: true });
-    else $("openAdd").focus();
+    const next = $("people").hidden ? $("openAdd") : $("people").firstElementChild;
+    next.focus({ preventScroll: true });
   });
   $("retryNow").addEventListener("click", () => { announce("Trying again."); load({ force: true }); });
   $("calendar").addEventListener("click", (e) => {

@@ -67,19 +67,19 @@
   </div>
 
   {% if not gated %}
-  <div id="boardPanel" aria-busy="true">
-    <section class="next" id="next" aria-labelledby="nextTitle" hidden></section>
-    <div class="wrap">
-      <div class="filters" id="filters" hidden>
-        <div class="filters__people" id="people" role="group" aria-label="Show trips by"></div>
-        <button type="button" class="chip" id="clearFilter" hidden>Clear</button>
-        <p class="filters__status" id="filterStatus" role="status"></p>
-        <div class="seg seg--time" id="timeMode" role="group" aria-label="Show times in">
-          <button type="button" class="chip" data-mode="mine" aria-pressed="true">My time</button>
-          <button type="button" class="chip" data-mode="airport" aria-pressed="false">Airport time</button>
-          <button type="button" class="chip" data-mode="utc" aria-pressed="false">UTC</button>
-        </div>
+  <section class="next" id="next" aria-labelledby="nextTitle" hidden></section>
+  <div class="wrap">
+    <div class="filters" id="filters" hidden>
+      <div class="filters__people" id="people" role="group" aria-label="Show trips by"></div>
+      <button type="button" class="chip" id="clearFilter" hidden>Clear</button>
+      <p class="filters__status" id="filterStatus" role="status"></p>
+      <div class="seg seg--time" id="timeMode" role="group" aria-label="Show times in">
+        <button type="button" class="chip" data-mode="mine" aria-pressed="true">My time</button>
+        <button type="button" class="chip" data-mode="airport" aria-pressed="false">Airport time</button>
+        <button type="button" class="chip" data-mode="utc" aria-pressed="false">UTC</button>
       </div>
+    </div>
+    <div id="boardPanel" aria-busy="true">
       <h2 class="sr-only">Calendar</h2>
       <div class="calendar" id="calendar" hidden></div>
       <h2 class="sr-only">Trips</h2>
@@ -89,11 +89,10 @@
       </div>
       <p class="stamp" id="stamp"></p>
     </div>
+    <section id="mapPanel" aria-label="Map of flights" hidden>
+      <div id="map"></div>
+    </section>
   </div>
-
-  <section class="wrap" id="mapPanel" aria-label="Map of flights" hidden>
-    <div id="map"></div>
-  </section>
   {% endif %}
 </main>
 

@@ -55,6 +55,7 @@ def make_page(browser, server, api):
         )
         contexts.append(ctx)
         page = ctx.new_page()
+        page.set_default_timeout(8000)
         page.errors = []
         page.on("pageerror", lambda e: page.errors.append(str(e)))
         page.base = server.url

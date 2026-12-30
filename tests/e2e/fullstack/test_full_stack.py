@@ -25,10 +25,6 @@ from app import config, db  # noqa: E402
 DLG = "dialog.tf-dialog"
 OPEN = "dialog.tf-dialog[open]"
 D = future_date(10)
-PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
-    "0000000d4944415478da63fcffff3f0300090301ff0b8a0a0e0000000049454e44ae426082"
-)
 
 
 def _flights_json() -> str:
@@ -88,9 +84,6 @@ def world(monkeypatch):
 @pytest.fixture
 def page(browser, base_url, world):
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
-    ctx.route(
-        "**/*.tile.openstreetmap.org/**", lambda r: r.fulfill(status=200, body=PNG, content_type="image/png")
-    )
     pg = ctx.new_page()
     pg.problems = []
     pg.on(
@@ -145,10 +138,10 @@ def test_add_view_map_edit_remove(page):
     expect(page.locator("#clearFilter")).to_have_text("Clear HKG")
     page.click("#clearFilter")
 
-    # Map view renders the real Leaflet with an arc and markers.
+    # Map view draws the route and both airports.
     page.click("#viewMap")
-    expect(page.locator("#mapPanel .leaflet-container")).to_be_visible(timeout=10000)
-    expect(page.locator("#mapPanel path.leaflet-interactive").first).to_be_attached()
+    expect(page.locator("#mapPanel .map__route")).to_have_count(1)
+    expect(page.locator("#mapPanel .map__code")).to_have_text(["HKG", "AMS"])
     page.click("#viewBoard")
 
     # Reload: this browser still owns the trip (token in localStorage), so it can edit.

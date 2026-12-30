@@ -53,24 +53,24 @@ Python 3.11+. Never run `playwright install` in a restricted sandbox; CI does it
   `date_local` (UTC) plus 36h. One rule, in `lifecycle.py`. Board hides at `+TRIP_GRACE_HOURS`;
   hard delete at `+TRIP_PURGE_DAYS`.
 - CSP forbids inline scripts and inline event handlers. Pass config through
-  `<script type="application/json" id="app-config">`. Same-origin assets only; the only
-  external origin is OSM tiles for images.
+  `<script type="application/json" id="app-config">`. Same-origin assets only.
 - URLs in the front end are relative (the page sets `<base href>`) so sub-path hosting works.
 - Front end: vanilla ES modules, `textContent`/`createElement`, no hand-escaped HTML.
 - Do not mention model names in code, comments, or commit text.
 
-## Design system rules
+## Design rules
 
-WPTK Design System, Midnight Modern (dark default, Daylight via `data-theme="light"`).
+WPTK Bell as this app uses it: `app/static/css/theme.css`. Dark is the default; light is
+`data-theme="light"`.
 
-- Use tokens only; no raw hex or px values where a token exists.
-- Sentence case. No ALL CAPS labels. No emoji. No decorative icons or imagery.
-- Missing components (buttons, inputs, chips, status colours, dialog) live locally in
-  `app/static/css/wptk-ext.css`. The vendored DS in `app/static/wptk/` is read-only;
-  update it by re-vendoring and bumping `VERSION`.
-- Never edit the DS artifact itself from this repo. Propose changes to the owner
-  (see `docs/DS_PROPOSAL.md`).
-- Text 4.5:1 and control borders 3:1 contrast, in both themes.
+- Color belongs to people. A person's color comes from `trip.color` through `.c-0` to
+  `.c-5`; buttons, bars and links stay black and white.
+- A black note (white in dark, `.alertbar`) means "look at this". Use it for nothing else.
+- Tokens only; no raw hex outside `theme.css`.
+- Square corners, no shadows, no gradients. Sentence case. No emoji or decorative icons.
+- Never color alone: a name or a word always goes with it.
+- Text 4.5:1 and control borders 3:1, in both themes. `tools/contrast_check.py` checks it.
+- Nothing loads from other sites.
 
 ## Testing rules
 

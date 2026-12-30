@@ -4,12 +4,13 @@
 
    Builds its own native <dialog> elements (appended to document.body), so
    Escape, the focus trap and the inert background come from the platform.
-   Every leg row is either a flight row (flight number, date, optional From/To
-   hints) or an airports row; a per-row switch moves between them without
+   Every leg row is either a flight row (flight number and date, plus From/To once
+   they are needed) or an airports row; a per-row switch moves between them without
    losing what was typed. Rows are checked live against POST api/legs/preview. */
 
 import { request } from './api.js';
-import { parseStamp, fmtIn } from './format.js';
+import { parseStamp, fmtIn, duration, layoverMs } from './format.js';
+import { placeOf } from './trips.js';
 import {
   identity, saveIdentity, manageToken, rememberManage, forgetManage, proofToken,
 } from './identity.js';
@@ -226,6 +227,8 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
     const row = {
       id: n, dir, kind: init.kind || 'flight', key: null, timer: null, ctrl: null, pending: false,
       preview: null, local: null, acceptUnverified: false, dupOf: null,
+      saved: init.saved || null, // the leg as it is on the board, until this row is edited
+      wantAirports: false,       // a flight number alone was not enough
     };
     const bounds = dateBounds();
 
@@ -253,12 +256,13 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
     const seg = h('div', { class: 'tf-seg', role: 'group' }, segFlight, segManual);
     const removeBtn = h('button', { type: 'button', class: 'btn btn--ghost tf-row__remove' }, '×');
     const resultEl = h('div', { class: 'tf-result', id: `${n}-result`, role: 'status', 'aria-live': 'polite' });
+    const warnEl = h('p', { class: 'alertbar', role: 'status', hidden: true });
 
     row.el = h('div', { class: 'tf-row', 'data-dir': dir },
       h('div', { class: 'tf-row__head' }, legTag, seg, removeBtn),
       h('div', { class: 'tf-row__fields' }, f.flight_no.wrap, f.date.wrap, f.from.wrap, f.to.wrap),
-      resultEl);
-    Object.assign(row, { legTag, seg, segFlight, segManual, removeBtn, resultEl });
+      resultEl, warnEl);
+    Object.assign(row, { legTag, seg, segFlight, segManual, removeBtn, resultEl, warnEl });
 
     /* events */
     for (const name of ['flight_no', 'from', 'to']) {
@@ -283,12 +287,39 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
     const flight = row.kind === 'flight';
     row.el.dataset.kind = row.kind;
     row.f.flight_no.wrap.hidden = !flight;
+    showAirports(row);
     row.f.from.hint.hidden = !flight;
     row.f.to.hint.hidden = !flight;
     row.f.from.input.placeholder = flight ? 'JAX' : 'JAX or KJAX';
     row.f.to.input.placeholder = flight ? 'DEN' : 'DEN or KDEN';
     row.segFlight.setAttribute('aria-pressed', String(flight));
     row.segManual.setAttribute('aria-pressed', String(!flight));
+  }
+
+  /* A flight number and a date are normally enough. From and To join them when the schedule
+     cannot say where the flight goes, or when they already hold something, so nothing is sent unseen. */
+  function showAirports(row) {
+    if (row.kind === 'manual') row.wantAirports = false;
+    else if (row.f.from.input.value || row.f.to.input.value || (row.preview && KEEPABLE.has(row.preview.status))) row.wantAirports = true;
+    const show = row.kind === 'manual' || row.wantAirports;
+    row.f.from.wrap.hidden = !show;
+    row.f.to.wrap.hidden = !show;
+  }
+
+  /* Say so when a flight leaves before the one ahead of it lands. Only a note: it never
+     stops a save. */
+  function refreshWarnings() {
+    const known = (row) => (row.preview ? row.preview.leg : row.saved);
+    const all = [...rows.out, ...rows.ret];
+    all.forEach((row, i) => {
+      const prev = i > 0 ? known(all[i - 1]) : null, leg = known(row);
+      const gap = layoverMs(prev, leg);
+      const text = gap != null && gap < 0
+        ? `This leaves ${placeOf(leg, 'from')} ${duration(-gap)} before ${prev.flight_no || 'the flight ahead of it'} lands there. Check the date, or save it as it is.`
+        : '';
+      if (row.warnEl.textContent !== text) row.warnEl.textContent = text;
+      row.warnEl.hidden = !text;
+    });
   }
 
   function setKind(row, kind) {
@@ -314,6 +345,7 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
     blocks[dir].addBtn.hidden = full;
     blocks[dir].maxNote.hidden = !full;
     refreshDupes(dir);
+    refreshWarnings();
   }
 
   function addRow(dir, init) {
@@ -414,7 +446,7 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
 
   function fieldsFor(row, status) {
     if (status === 'out_of_window') return ['date'];
-    if (status === 'airport_unknown') return ['from', 'to'];
+    if (status === 'airport_unknown') return row.kind === 'manual' || row.wantAirports ? ['from', 'to'] : ['flight_no'];
     return row.kind === 'flight' ? ['flight_no'] : ['from', 'to'];
   }
 
@@ -423,6 +455,8 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
     box.replaceChildren();
     clearInvalid(row);
     row.el.classList.remove('tf-row--bad', 'tf-row--ok');
+    showAirports(row);
+    refreshWarnings();
     const errId = `${row.id}-err`;
 
     const showError = (msg, fields) => {
@@ -513,6 +547,7 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
     if (row.ctrl) { row.ctrl.abort(); row.ctrl = null; }
     row.pending = false;
     row.preview = null;
+    row.saved = null;
     row.local = null;
     row.acceptUnverified = false;
     renderResult(row);
@@ -592,6 +627,7 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
       rows.ret.forEach(disposeRow);
       rows.ret.length = 0;
       blocks.ret.list.replaceChildren();
+      refreshWarnings();
     }
   }
 
@@ -649,8 +685,9 @@ export function createTripForm({ user = null, getTrips = () => [], onSaved = () 
       date: leg.date_local || '',
       from: leg.from_iata || leg.from || '',
       to: leg.to_iata || leg.to || '',
+      saved: leg,
       acceptUnverified: !!leg.unverified,
-      preview: leg.unverified ? { status: '_unverified_kept', message: 'This leg could not be verified earlier, so it is kept as unverified.' } : null,
+      preview: leg.unverified ? { status: '_unverified_kept', message: 'This leg could not be verified earlier, so it is kept as unverified.', leg } : null,
     };
   }
 

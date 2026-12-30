@@ -1,4 +1,5 @@
-import { createMap, gcPath } from "/static/js/map.js";
+import { createMap, gcPath, unwrap } from "/static/js/map.js";
+import { buildTrips } from "/static/js/trips.js";
 
 const AP = {
   KJAX: [30.4941, -81.6879, "Jacksonville Intl", "Jacksonville"],
@@ -22,41 +23,26 @@ function leg(dir, seq, flight, from, to, date, state) {
 }
 
 export const SAMPLE = [
-  { id: 1, out: [leg("out", 0, "DL1200", "KJAX", "KATL", "2026-10-10", "airborne"), leg("out", 1, "DL1200", "KATL", "KDEN", "2026-10-10", null)], ret: [leg("ret", 0, "DL88", "KDEN", "KJAX", "2026-10-14", "on_ground")] },
-  { id: 2, out: [leg("out", 0, "UA839", "KLAX", "YSSY", "2026-10-11", null)], ret: [] },
+  { id: 1, owner_id: "a", owner_name: "Alex", color: 0, out: [leg("out", 0, "DL1200", "KJAX", "KATL", "2026-10-10", "airborne"), leg("out", 1, "DL1200", "KATL", "KDEN", "2026-10-10", null)], ret: [leg("ret", 0, "DL88", "KDEN", "KJAX", "2026-10-14", "on_ground")] },
+  { id: 2, owner_id: "b", owner_name: "Bailey", color: 1, out: [leg("out", 0, "UA839", "KLAX", "YSSY", "2026-10-11", null)], ret: [] },
 ];
 export const DATELINE = [
-  { id: 3, out: [leg("out", 0, "UA839", "KLAX", "YSSY", "2026-10-11", null), leg("out", 1, "HA1", "PHNL", "RJAA", "2026-10-12", null)], ret: [] },
+  { id: 3, owner_id: "c", owner_name: "Casey", color: 2, out: [leg("out", 0, "UA839", "KLAX", "YSSY", "2026-10-11", null), leg("out", 1, "HA1", "PHNL", "RJAA", "2026-10-12", null)], ret: [] },
 ];
 export const OTHER_SET = [
-  { id: 4, out: [leg("out", 0, "BA117", "EGLL", "KATL", "2026-10-12", null)], ret: [] },
+  { id: 4, owner_id: "d", owner_name: "Dana", color: 3, out: [leg("out", 0, "BA117", "EGLL", "KATL", "2026-10-12", null)], ret: [] },
 ];
 
-const calls = { codes: [], dates: [] };
-const host = document.getElementById("host");
-const params = new URLSearchParams(location.search);
-if (params.get("theme") === "light") document.documentElement.setAttribute("data-theme", "light");
-const m = createMap(host, {
-  onSelectCode: (c) => calls.codes.push(c),
-  onSelectDate: (d) => calls.dates.push(d),
-});
-m.setTheme(document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+const DOMESTIC = [{ ...SAMPLE[0] }];
+const sets = { SAMPLE, DATELINE, OTHER_SET, DOMESTIC, NONE: [] };
+const calls = [];
+if (new URLSearchParams(location.search).get("theme") === "light") document.documentElement.setAttribute("data-theme", "light");
+const m = createMap(document.getElementById("host"), { onSelectCode: (c) => calls.push(c) });
 window.H = {
-  m, calls, SAMPLE, DATELINE, OTHER_SET, gcPath,
-  setPage(theme) {
-    if (theme === "light") document.documentElement.setAttribute("data-theme", "light");
-    else document.documentElement.removeAttribute("data-theme");
-    m.setTheme(theme);
+  m, calls, gcPath, unwrap,
+  update(name, { tok = null, hits = null } = {}) {
+    const now = Date.parse("2026-10-10T00:00:00Z");
+    m.update(buildTrips(sets[name], now, "mine", "UTC"), { now, tok, hits: hits && new Set(hits) });
   },
-  state() {
-    const d = m._debug();
-    const mp = d.map;
-    return {
-      ready: d.ready, userMoved: d.userMoved, pins: d.pins,
-      center: mp ? [mp.getCenter().lat, mp.getCenter().lng] : null,
-      zoom: mp ? mp.getZoom() : null,
-      arcs: d.arcs,
-    };
-  },
+  ready: true,
 };
-window.H.ready = true;

@@ -302,32 +302,29 @@ def test_relative_text_updates_without_rerender(make_page, base_url):
 # ---------- view, theme ----------
 
 
-def test_map_view_and_theme_wiring(make_page, base_url, wait_until):
+def test_map_view_shares_the_filters(make_page, base_url, wait_until):
     page, errors = make_page()
     load(page, base_url + "/")
     assert page.locator("#mapPanel").is_hidden()
     page.get_by_role("button", name="Map").click()
     page.wait_for_selector("#mapPanel:not([hidden])")
-    assert page.locator("#boardPanel").is_hidden()
+    for gone in ("#boardPanel", "#next", "#timeMode"):
+        assert page.locator(gone).is_hidden()
     assert page.get_by_role("button", name="Map").get_attribute("aria-pressed") == "true"
     # The map module is loaded with a dynamic import(); on a slow runner it can still be in
     # flight when the panel appears, so wait for the calls instead of reading them at once.
-    wait_until(
-        page,
-        "!!window.__mapCalls && ['setTheme','show','update'].every(n => window.__mapCalls.some(c => c[0] === n))",
-    )
-    calls = [c[0] for c in page.evaluate("window.__mapCalls")]
-    assert "setTheme" in calls and "show" in calls and "update" in calls
-    page.get_by_role("button", name=" theme. Switch to light.", exact=False).click()
-    assert page.evaluate("document.documentElement.getAttribute('data-theme')") == "light"
-    assert ["setTheme", "light"] in page.evaluate("window.__mapCalls")
-    # a map-originated selection flows into the board filter and back to the map
-    page.evaluate("window.__mapOpts.onSelectCode('KDEN')")
+    wait_until(page, "!!window.__mapCalls && window.__mapCalls.some(c => c[0] === 'update')")
+    last = "window.__mapCalls.filter(c => c[0] === 'update').at(-1)[1]"
+    assert page.evaluate(last) == {"n": 6, "tok": None, "hits": None}
+    # picking an airport on the map filters the board too
+    page.evaluate("window.__mapOpts.onSelectCode('DEN')")
+    assert page.evaluate(last)["tok"] == "DEN" and page.evaluate(last)["hits"] >= 1
     page.get_by_role("button", name="Board").click()
+    assert page.locator("#next").is_visible()
     assert page.locator('button.tok[data-tok="DEN"]').first.get_attribute("aria-pressed") == "true"
+    page.locator("#clearFilter").click()
     page.get_by_role("button", name="Map").click()
-    last = [c for c in page.evaluate("window.__mapCalls") if c[0] == "update"][-1][1]
-    assert last["filter"]["tok"] == "KDEN"
+    wait_until(page, f"{last}.hits === null")
     assert errors == []
 
 

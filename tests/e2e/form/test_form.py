@@ -151,17 +151,54 @@ def test_logged_in_hides_name_and_saves_without_panel(make_page, api):
 def test_kind_switch_carries_values(page):
     open_new(page)
     r = row(page)
-    type_flight(r, "DL1200", **{"from": "jax", "to": "den"})
+    type_flight(r, "DL1200")
     r.get_by_role("button", name="Airports").click()
     expect(f(r, "flight_no")).to_be_hidden()
-    assert f(r, "from").input_value() == "jax" and f(r, "to").input_value() == "den"
+    f(r, "from").fill("jax")
     assert f(r, "date").input_value() == TODAY
     f(r, "to").fill("ord")
     r.get_by_role("button", name="Flight number").click()
     expect(f(r, "flight_no")).to_be_visible()
     assert f(r, "flight_no").input_value() == "DL1200"
-    assert f(r, "to").input_value() == "ord"
+    # what was typed is still sent, so it stays in sight
+    expect(f(r, "to")).to_be_visible()
+    assert f(r, "from").input_value() == "jax" and f(r, "to").input_value() == "ord"
     assert r.get_by_role("button", name="Flight number").get_attribute("aria-pressed") == "true"
+
+
+@pytest.mark.parametrize("unknown", ["DL9999", "UA1", "BA1"])  # not found, service down, quota used up
+def test_airports_are_asked_for_only_when_the_lookup_cannot_help(page, unknown):
+    open_new(page)
+    r = row(page)
+    expect(f(r, "from")).to_be_hidden()
+    type_flight(r, "DL1200")
+    expect(r.locator(".tf-card--ok")).to_be_visible()
+    expect(f(r, "from")).to_be_hidden()
+    type_flight(r, unknown)
+    expect(f(r, "from")).to_be_visible()
+    expect(f(r, "to")).to_be_visible()
+
+
+def test_leaving_before_landing_warns_but_still_saves(page, api):
+    open_new(page)
+    set_name(page)
+    type_flight(row(page), "DL1200")  # lands in Denver 16:05Z
+    page.click(".tf-add[data-dir=out]")
+    r2 = row(page, 1)
+    type_flight(r2, "DL1300")  # leaves Denver 12:00Z the same day
+    note = r2.locator(".alertbar")
+    expect(note).to_have_text(
+        "This leaves Denver 4h 5m before DL1200 lands there. Check the date, or save it as it is."
+    )
+    tomorrow = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 86400))
+    f(r2, "date").fill(tomorrow)
+    expect(r2.locator(".tf-card--ok")).to_be_visible()
+    expect(note).to_be_hidden()
+    f(r2, "date").fill(TODAY)
+    expect(note).to_be_visible()
+    save(page)
+    expect(page.locator(".tf-saved")).to_be_visible()
+    assert len(stats(api)["last_post"]["out"]) == 2
 
 
 def test_mixed_rows_in_one_trip(page, api):
@@ -238,7 +275,9 @@ def test_empty_extra_row_ignored_half_filled_row_blocks(page, api):
     type_flight(row(page), "DL1200")
     page.click(".tf-add[data-dir=out]")
     r2 = row(page, 1)
-    f(r2, "from").fill("JAX")  # airports hint but no flight number
+    r2.get_by_role("button", name="Airports").click()
+    f(r2, "from").fill("JAX")
+    r2.get_by_role("button", name="Flight number").click()  # an airport but no flight number
     save(page)
     alert = dialog(page).locator(".tf-alert")
     expect(alert).to_contain_text("Leg 2 needs a flight number")
@@ -715,12 +754,11 @@ def test_mobile_390_layout(make_page, shot):
     row(page, 0, "ret").get_by_role("button", name="Airports").click()
     res = no_horizontal_overflow(page)
     assert res["page"] and res["dialog"] and not res["over"], res
-    # flight and date share a line, From and To share the next
-    a = f(row(page, 0), "flight_no").bounding_box()
-    b = f(row(page, 0), "date").bounding_box()
-    c = f(row(page, 0), "from").bounding_box()
-    e = f(row(page, 0), "to").bounding_box()
-    assert abs(a["y"] - b["y"]) < 2 and abs(c["y"] - e["y"]) < 2 and c["y"] > a["y"] + a["height"]
+    # flight and date share a line; From and To share one, with the date under them
+    a, b = (f(row(page, 0), n).bounding_box() for n in ("flight_no", "date"))
+    assert abs(a["y"] - b["y"]) < 2
+    c, e, g = (f(row(page, 0, "ret"), n).bounding_box() for n in ("from", "to", "date"))
+    assert abs(c["y"] - e["y"]) < 2 and g["y"] > c["y"] + c["height"]
     # actions bar stays on screen while the body scrolls
     save_box = dialog(page).locator(".tf-save").bounding_box()
     assert save_box["y"] + save_box["height"] <= 844 and save_box["height"] >= 44

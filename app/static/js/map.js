@@ -1,529 +1,255 @@
-/* Route map (Leaflet, vendored). Standalone ES module.
+/* Route map: every trip on one drawn world, in its person's color. No tiles, no library, no
+ * outside requests.
  *
- *   createMap(containerEl, { onSelectCode(code), onSelectDate?(date|null) })
- *     -> { update(trips, filter), setTheme('dark'|'light'), show(), hide(), destroy() }
+ *   createMap(containerEl, { onSelectCode(code) }) -> { update(trips, opts), show(), hide(), destroy() }
  *
- * filter = { tok: string|null, date: string|null }.
- * Leaflet is loaded lazily on the first show(). Any failure renders an in-page
- * message with a Retry button; nothing here ever throws into the caller.
+ * trips is buildTrips() output. opts = { now, tok, hits }: tok is the picked airport code and
+ * hits a Set of flight keys to stand out (null when nothing is filtered). The map frames
+ * whatever stands out, or else every route. Longitudes are unwrapped, so a Pacific crossing is
+ * one line and the world is cut where nobody is flying.
  */
+import { LAND } from "./land.js";
+import { displayCode } from "./format.js";
+import { isAirborne, routeText, spanText, whenText } from "./trips.js";
 
-const LEAFLET_JS = new URL("../vendor/leaflet/leaflet.js", import.meta.url).href;
-const LEAFLET_CSS = new URL("../vendor/leaflet/leaflet.css", import.meta.url).href;
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-const WORLD_OFFSETS = [-360, 0, 360];
-const TILE_ERR_COUNT = 8;
-const TILE_ERR_WINDOW_MS = 10000;
-const LOAD_TIMEOUT_MS = 15000;
+const SVG = "http://www.w3.org/2000/svg";
+const MIN_SPAN = 24;   // degrees across: the closest the map zooms in
+const TOP = -112, BOTTOM = 68;   // Miller y of about 80 north and 58 south
 
 /* ---------- geometry (pure; exported for tests) ---------- */
-
 const rad = (d) => (d * Math.PI) / 180;
 const deg = (r) => (r * 180) / Math.PI;
+export const millerY = (lat) => -deg(1.25 * Math.log(Math.tan(Math.PI / 4 + 0.4 * rad(lat))));
 
-/* Great-circle path as ONE continuous polyline. Longitudes are unwrapped so that
-   consecutive points never differ by more than 180 degrees (an arc crossing the
-   dateline simply continues past +-180). Callers draw it at +-360 offsets so every
-   world copy shows it. Returns [] for identical endpoints (nothing to draw). */
+/** Great-circle path as [lat, lon] points with no jump at the dateline; [] when the ends are the same. */
 export function gcPath(lat1, lon1, lat2, lon2) {
-  const p1 = [rad(lat1), rad(lon1)];
-  const p2 = [rad(lat2), rad(lon2)];
-  const h = Math.pow(Math.sin((p1[0] - p2[0]) / 2), 2) +
-    Math.cos(p1[0]) * Math.cos(p2[0]) * Math.pow(Math.sin((p1[1] - p2[1]) / 2), 2);
+  const p1 = [rad(lat1), rad(lon1)], p2 = [rad(lat2), rad(lon2)];
+  const h = Math.sin((p1[0] - p2[0]) / 2) ** 2 + Math.cos(p1[0]) * Math.cos(p2[0]) * Math.sin((p1[1] - p2[1]) / 2) ** 2;
   const d = 2 * Math.asin(Math.min(1, Math.sqrt(h)));
   if (!(d > 1e-9)) return [];
-  let pts;
-  if (Math.PI - d < 1e-6) {
-    /* Antipodal: every meridian is a great circle; route over the north pole. */
-    pts = [[lat1, lon1], [89.9, lon1], [89.9, lon2], [lat2, lon2]];
-  } else {
-    const n = Math.max(8, Math.min(128, Math.ceil(deg(d) / 2)));
-    const sd = Math.sin(d);
-    pts = [];
-    for (let i = 0; i <= n; i++) {
-      const f = i / n;
-      const A = Math.sin((1 - f) * d) / sd, B = Math.sin(f * d) / sd;
-      const x = A * Math.cos(p1[0]) * Math.cos(p1[1]) + B * Math.cos(p2[0]) * Math.cos(p2[1]);
-      const y = A * Math.cos(p1[0]) * Math.sin(p1[1]) + B * Math.cos(p2[0]) * Math.sin(p2[1]);
-      const z = A * Math.sin(p1[0]) + B * Math.sin(p2[0]);
-      pts.push([deg(Math.atan2(z, Math.sqrt(x * x + y * y))), deg(Math.atan2(y, x))]);
-    }
-  }
-  let prev = null;
-  return pts.map((pt) => {
-    let lon = pt[1];
-    if (prev !== null) {
-      while (lon - prev > 180) lon -= 360;
-      while (lon - prev < -180) lon += 360;
-    }
+  /* Exactly opposite points have no single shortest path: go over the north pole. */
+  if (Math.PI - d < 1e-6) return [[lat1, lon1], [89, lon1], [89, lon2], [lat2, lon2]];
+  const n = Math.max(8, Math.min(96, Math.ceil(deg(d) / 2)));
+  const pts = [];
+  let prev = lon1;
+  for (let i = 0; i <= n; i += 1) {
+    const A = Math.sin((1 - i / n) * d) / Math.sin(d), B = Math.sin((i / n) * d) / Math.sin(d);
+    const x = A * Math.cos(p1[0]) * Math.cos(p1[1]) + B * Math.cos(p2[0]) * Math.cos(p2[1]);
+    const y = A * Math.cos(p1[0]) * Math.sin(p1[1]) + B * Math.cos(p2[0]) * Math.sin(p2[1]);
+    const z = A * Math.sin(p1[0]) + B * Math.sin(p2[0]);
+    let lon = deg(Math.atan2(y, x));
+    lon += 360 * Math.round((prev - lon) / 360);
     prev = lon;
-    return [pt[0], lon];
-  });
+    pts.push([deg(Math.atan2(z, Math.hypot(x, y))), lon]);
+  }
+  return pts;
 }
 
-/* ---------- Leaflet loader (shared, retryable) ---------- */
-
-let leafletPromise = null;
-
-function loadLeaflet() {
-  if (typeof window !== "undefined" && window.L && window.L.map) return Promise.resolve(window.L);
-  if (leafletPromise) return leafletPromise;
-  leafletPromise = new Promise((resolve, reject) => {
-    let done = false;
-    const fail = (why) => { if (!done) { done = true; leafletPromise = null; reject(new Error(why)); } };
-    try {
-      if (!document.querySelector("link[data-hmap-leaflet]")) {
-        const css = document.createElement("link");
-        css.rel = "stylesheet"; css.href = LEAFLET_CSS; css.setAttribute("data-hmap-leaflet", "");
-        document.head.appendChild(css);
-      }
-      document.querySelectorAll("script[data-hmap-leaflet]").forEach((s) => s.remove());
-      const s = document.createElement("script");
-      s.src = LEAFLET_JS; s.async = true; s.setAttribute("data-hmap-leaflet", "");
-      s.onload = () => {
-        if (done) return;
-        if (window.L && window.L.map) { done = true; resolve(window.L); } else fail("Leaflet missing after load");
-      };
-      s.onerror = () => fail("Leaflet script failed to load");
-      document.head.appendChild(s);
-      setTimeout(() => fail("Leaflet load timed out"), LOAD_TIMEOUT_MS);
-    } catch (e) { fail(String(e)); }
-  });
-  return leafletPromise;
+/** Shift each path by whole turns so that together they span as few degrees as possible. */
+export function unwrap(paths) {
+  const mids = paths.map((p) => (p[0][1] + p[p.length - 1][1]) / 2);
+  let best = null;
+  for (const c of mids) {
+    const shifts = mids.map((m) => 360 * Math.round((c - m) / 360));
+    const xs = paths.flatMap((p, i) => p.map(([, lon]) => lon + shifts[i]));
+    const min = Math.min(...xs), max = Math.max(...xs);
+    if (!best || max - min < best.max - best.min - 1e-6) best = { shifts, min, max };
+  }
+  return paths.map((p, i) => p.map(([lat, lon]) => [lat, lon + best.shifts[i]]));
 }
 
 /* ---------- module ---------- */
-
-const el = (tag, cls, text) => {
+function make(tag, cls, text) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
   if (text != null) n.textContent = text;
   return n;
-};
-const finite = (v) => typeof v === "number" && isFinite(v);
+}
+function svg(tag, attrs, parent) {
+  const n = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (parent) parent.append(n);
+  return n;
+}
+const located = (l) => [l.from_lat, l.from_lon, l.to_lat, l.to_lon].every(Number.isFinite);
+const overlap = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
 
-export function createMap(containerEl, opts) {
-  opts = opts || {};
-  const onSelectCode = typeof opts.onSelectCode === "function" ? opts.onSelectCode : () => {};
-  const onSelectDate = typeof opts.onSelectDate === "function" ? opts.onSelectDate : null;
-  const reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+export function createMap(containerEl, { onSelectCode = () => {} } = {}) {
+  let trips = [], opts = { now: Date.now(), tok: null, hits: null };
+  let picked = null;      // trip id picked under the map
+  let routes = [];        // [{key, leg, trip, path}]
+  let shown = false;
 
-  let L = null, map = null, tiles = null, arcLayer = null, pinLayer = null;
-  let destroyed = false, visible = false, loading = false;
-  let theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-  let colors = null;
-  let trips = [], filter = { tok: null, date: null };
-  let lastFilterKey = "";
-  let userMoved = false, fitting = false, lastFitCodes = null, needFit = true;
-  let tileErrs = [], dateKey = "", srKey = "";
-  const arcs = new Map();     // key -> {leg, line, geo, path, styleKey, label}
-  const pins = new Map();     // ICAO -> {markers:[...], lat, lon, label, lit, pressed}
-
-  /* DOM scaffold */
-  containerEl.classList.add("hmap");
-  containerEl.setAttribute("data-theme", theme);
+  containerEl.className = "map";
   containerEl.hidden = true;
-  containerEl.textContent = "";
-  const bar = el("div", "hmap__bar");
-  const chipsEl = el("div", "hmap__chips");
-  chipsEl.setAttribute("role", "group");
-  chipsEl.setAttribute("aria-label", "Highlight flights by date");
-  const fitBtn = el("button", "btn btn--sm hmap__fit", "Fit all");
-  fitBtn.type = "button";
-  bar.append(chipsEl, fitBtn);
-  const stage = el("div", "hmap__stage");
-  const mapEl = el("div", "hmap__map");
-  mapEl.setAttribute("aria-label", "Map of flight routes. The date buttons above and the airport filters on the board give the same information as a list.");
-  const emptyEl = el("p", "hmap__empty", "No routes to show yet.");
-  emptyEl.hidden = true;
-  const msgEl = el("div", "hmap__msg");
-  msgEl.hidden = true;
-  const noticeEl = el("p", "hmap__notice", "Map tiles aren't loading right now. Routes and markers still work.");
-  noticeEl.setAttribute("role", "status");
-  noticeEl.hidden = true;
-  stage.append(mapEl, emptyEl, msgEl, noticeEl);
-  const legend = el("ul", "hmap__legend");
-  legend.setAttribute("aria-label", "Legend");
-  [["airborne", "Airborne"], ["ground", "On ground"], ["scheduled", "Scheduled"], ["selected", "Selected"]].forEach(([k, t]) => {
-    const li = el("li", "hmap__key");
-    li.innerHTML = '<svg class="hmap__swatch hmap__swatch--' + k + '" width="34" height="10" viewBox="0 0 34 10" aria-hidden="true" focusable="false"><line x1="2" y1="5" x2="32" y2="5"/></svg>';
-    li.appendChild(el("span", null, t));
-    legend.appendChild(li);
-  });
-  const srList = el("ul", "hmap-sr");
-  srList.setAttribute("aria-label", "Flights shown on the map");
-  containerEl.append(bar, stage, legend, srList);
+  const stage = make("div", "map__stage");
+  const drawing = svg("svg", { "aria-hidden": "true", focusable: "false" }, stage);
+  const defs = svg("defs", {}, drawing);
+  svg("path", { id: "land", d: LAND, "fill-rule": "evenodd" }, defs);
+  for (const turn of [-3600, 0, 3600]) svg("use", { href: "#land", class: "map__land", transform: `scale(.1) translate(${turn})` }, drawing);
+  const lines = svg("g", {}, drawing);
+  const pins = make("div", "map__pins");
+  const empty = make("p", "map__empty", "No routes to show yet.");
+  stage.append(pins, empty);
+  const keyEl = make("div", "map__key");
+  keyEl.setAttribute("role", "group");
+  keyEl.setAttribute("aria-label", "Trace one trip");
+  const list = make("ul", "sr-only");
+  list.setAttribute("aria-label", "Flights shown on the map");
+  containerEl.replaceChildren(stage, keyEl, list);
 
-  /* ---- colours: read once per theme change, never per style pass ---- */
-  function readColors() {
-    const cs = getComputedStyle(containerEl);
-    const v = (n, f) => (cs.getPropertyValue(n).trim() || f);
-    colors = {
-      airborne: v("--hm-airborne", "#3fc9b0"),
-      ground: v("--hm-ground", "#b58cf0"),
-      scheduled: v("--hm-scheduled", "#6f95f5"),
-      selected: v("--hm-selected", "#ffffff"),
-    };
-  }
+  const standsOut = (r) => (picked != null ? r.trip.id === picked : !opts.hits || opts.hits.has(r.key));
 
-  /* ---- messages ---- */
-  function showMsg(text, withRetry) {
-    msgEl.textContent = "";
-    msgEl.setAttribute("role", "status");
-    msgEl.appendChild(el("p", null, text));
-    if (withRetry) {
-      const b = el("button", "btn btn--sm", "Retry");
+  function draw() {
+    if (!shown) return;
+    const W = stage.clientWidth;
+    empty.hidden = routes.length > 0;
+    lines.replaceChildren();
+    const focusCode = document.activeElement && pins.contains(document.activeElement) ? document.activeElement.dataset.code : null;
+    pins.replaceChildren();
+    if (!W) return;
+
+    /* frame */
+    const front = routes.filter(standsOut);
+    const pts = (front.length ? front : routes).flatMap((r) => r.path.map(([lat, lon]) => [lon, millerY(lat)]));
+    if (!pts.length) pts.push([-60, millerY(-35)], [60, millerY(60)]);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const box = { l: Math.min(...xs), r: Math.max(...xs), t: Math.min(...ys), b: Math.max(...ys) };
+    const pad = W < 520 ? 38 : 64;
+    /* On a phone, routes that run east to west would leave most of a tall frame empty. */
+    stage.style.height = W < 520 ? `${Math.round(Math.min(420, Math.max(240, (box.b - box.t) * (W - 2 * pad) / Math.max(box.r - box.l, MIN_SPAN) + 3 * pad)))}px` : "";
+    const H = stage.clientHeight;
+    const scale = Math.min((W - 2 * pad) / Math.max(box.r - box.l, MIN_SPAN), (H - 2 * pad) / Math.max(box.b - box.t, MIN_SPAN * H / W));
+    const w = W / scale, h = H / scale;
+    const x0 = (box.l + box.r - w) / 2;
+    let y0 = (box.t + box.b - h) / 2;
+    y0 = h >= BOTTOM - TOP ? (TOP + BOTTOM - h) / 2 : Math.min(BOTTOM - h, Math.max(TOP, y0));
+    drawing.setAttribute("viewBox", `${x0} ${y0} ${w} ${h}`);
+    const px = (lat, lon) => [(lon - x0) * scale, (millerY(lat) - y0) * scale];
+
+    /* routes: the ones that stand out are drawn last, on top */
+    const active = picked != null || !!opts.hits;
+    for (const r of [...routes].sort((a, b) => standsOut(a) - standsOut(b))) {
+      const on = standsOut(r);
+      svg("path", {
+        class: `map__route c-${r.trip.color}${active ? (on ? " is-on" : " is-off") : ""}${isAirborne(r.leg) ? " is-airborne" : ""}`,
+        "data-key": r.key,
+        d: "M" + r.path.map(([lat, lon]) => `${lon.toFixed(2)} ${millerY(lat).toFixed(2)}`).join("L"),
+      }, lines);
+    }
+
+    /* airports: one real button each, placed once per spot */
+    const spots = new Map();
+    for (const r of routes) {
+      for (const [side, at] of [["from", r.path[0]], ["to", r.path[r.path.length - 1]]]) {
+        const code = displayCode(r.leg[`${side}_iata`], r.leg[side]);
+        const [x, y] = px(...at);
+        const id = `${code}@${Math.round(x)}`;
+        const s = spots.get(id) || { code, x, y, on: false, place: [r.leg[`${side}_name`], r.leg[`${side}_city`]].filter(Boolean).join(", ") };
+        s.on = s.on || standsOut(r);
+        spots.set(id, s);
+      }
+    }
+    const inView = [...spots.values()].filter((s) => s.x > 6 && s.x < W - 6 && s.y > 6 && s.y < H - 6).sort((a, b) => b.on - a.on);
+    const taken = inView.map((s) => ({ l: s.x - 8, r: s.x + 8, t: s.y - 8, b: s.y + 8 }));
+    const along = routes.flatMap((r) => r.path.map((p) => px(...p)));
+
+    /* names on the routes, on the longest flight each way */
+    const named = new Set();   // there and back on the same route needs one name, not two
+    for (const trip of trips) {
+      for (const d of trip.dirs) {
+        const mine = routes.filter((r) => r.trip === trip && r.dir === d.dir && standsOut(r)).sort((a, b) => b.path.length - a.path.length)[0];
+        const both = mine && [trip.owner, ...[mine.leg.from, mine.leg.to].sort()].join();
+        if (!mine || named.has(both)) continue;
+        named.add(both);
+        const tag = make("span", `map__name c-${trip.color}`, trip.name);
+        tag.setAttribute("aria-hidden", "true");
+        pins.append(tag);
+        const tw = tag.offsetWidth / 2, th = tag.offsetHeight / 2;
+        for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, null]) {
+          if (f == null) { tag.remove(); break; }
+          const [x, y] = px(...mine.path[Math.round(f * (mine.path.length - 1))]);
+          const rect = { l: x - tw, r: x + tw, t: y - th, b: y + th };
+          if (rect.l < 4 || rect.r > W - 4 || rect.t < 4 || rect.b > H - 4 || taken.some((o) => overlap(o, rect) > 0)) continue;
+          tag.style.left = `${x}px`; tag.style.top = `${y}px`;
+          taken.push(rect);
+          break;
+        }
+      }
+    }
+
+    const seen = new Set();
+    for (const s of inView) {
+      const b = make("button", `map__pin${s.on ? "" : " is-off"}`);
       b.type = "button";
-      b.addEventListener("click", () => { if (visible) boot(); });
-      msgEl.appendChild(b);
+      b.dataset.code = s.code;
+      b.style.left = `${s.x}px`; b.style.top = `${s.y}px`;
+      const label = make("span", "map__code", s.code);
+      b.append(make("span", "map__dot"), label);
+      if (seen.has(s.code)) { b.tabIndex = -1; b.setAttribute("aria-hidden", "true"); }
+      seen.add(s.code);
+      b.setAttribute("aria-label", s.place ? `${s.code}, ${s.place}` : s.code);
+      b.setAttribute("aria-pressed", String(!!opts.tok && opts.tok.toUpperCase() === s.code));
+      b.addEventListener("click", () => { picked = null; onSelectCode(s.code); });
+      pins.append(b);
+      /* try eight places round the dot and keep the one that covers least */
+      const lw = label.offsetWidth, lh = label.offsetHeight;
+      let best = null;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]]) {
+        const gap = dx && dy ? 7 : 11;
+        const l = s.x + (dx > 0 ? gap : dx < 0 ? -gap - lw : -lw / 2), t = s.y + (dy > 0 ? gap : dy < 0 ? -gap - lh : -lh / 2);
+        const rect = { l, r: l + lw, t, b: t + lh };
+        let cost = l < 2 || rect.r > W - 2 || t < 2 || rect.b > H - 2 ? 1e6 : 0;
+        for (const o of taken) cost += 20 * overlap(o, rect);
+        for (const [x, y] of along) if (x > l - 2 && x < rect.r + 2 && y > t - 2 && y < rect.b + 2) cost += 60;
+        if (!best || cost < best.cost) best = { cost, rect };
+      }
+      taken.push(best.rect);
+      label.style.left = `${best.rect.l - s.x}px`; label.style.top = `${best.rect.t - s.y}px`;
+      if (s.code === focusCode) b.focus({ preventScroll: true });
     }
-    msgEl.hidden = false;
-    mapEl.hidden = true;
-  }
-  function hideMsg() { msgEl.hidden = true; mapEl.hidden = false; }
-
-  /* ---- boot ---- */
-  function boot() {
-    if (destroyed || map || loading) return;
-    loading = true;
-    showMsg("Loading map...", false);
-    loadLeaflet().then((Lib) => {
-      loading = false;
-      if (destroyed) return;
-      L = Lib;
-      try { initMap(); hideMsg(); syncAll(); doShowWork(); }
-      catch (e) { teardownMap(); showMsg("The map couldn't load. The board still works.", true); }
-    }).catch(() => {
-      loading = false;
-      if (destroyed) return;
-      showMsg("The map couldn't load. The board still works.", true);
-    });
   }
 
-  function initMap() {
-    map = L.map(mapEl, {
-      worldCopyJump: true, zoomControl: true, attributionControl: true,
-      minZoom: 0, zoomAnimation: !reduceMotion, fadeAnimation: !reduceMotion, markerZoomAnimation: !reduceMotion,
-    }).setView([30, 0], 2);
-    mapEl.setAttribute("role", "region");
-    tiles = L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, maxZoom: 19 }).addTo(map);
-    tiles.on("tileerror", onTileError);
-    tiles.on("tileload", onTileLoad);
-    arcLayer = L.layerGroup().addTo(map);
-    pinLayer = L.layerGroup().addTo(map);
-    map.on("movestart", () => { if (!fitting) userMoved = true; });
-    readColors();
-  }
-
-  function teardownMap() {
-    try { if (map) map.remove(); } catch (e) { /* ignore */ }
-    map = null; tiles = null; arcLayer = null; pinLayer = null;
-    arcs.clear(); pins.clear(); lastFitCodes = null; needFit = true;
-  }
-
-  function onTileError() {
-    const now = Date.now();
-    tileErrs = tileErrs.filter((t) => now - t < TILE_ERR_WINDOW_MS);
-    tileErrs.push(now);
-    if (tileErrs.length >= TILE_ERR_COUNT) noticeEl.hidden = false;
-  }
-  function onTileLoad() { tileErrs = []; noticeEl.hidden = true; }
-
-  /* ---- filtering ---- */
-  function matches(leg) {
-    if (filter.tok) return leg.flight_no === filter.tok || leg.from === filter.tok || leg.to === filter.tok;
-    if (filter.date) return leg.date_local === filter.date;
-    return true;
-  }
-  const isActive = () => !!(filter.tok || filter.date);
-
-  /* ---- styling (diffed; only touches layers whose style actually changed) ---- */
-  function arcStyle(leg) {
-    const st = leg.live_state;
-    let color, weight, dash, opacity;
-    if (st === "airborne") { color = colors.airborne; weight = 3.5; dash = null; opacity = 0.95; }
-    else if (st === "on_ground") { color = colors.ground; weight = 2.5; dash = "7 6"; opacity = 0.9; }
-    else { color = colors.scheduled; weight = 1.5; dash = null; opacity = 0.75; }
-    const active = isActive();
-    const hit = active && matches(leg);
-    if (hit) { color = colors.selected; weight += 1.5; opacity = 1; }
-    else if (active) { weight = Math.max(1, weight - 0.5); opacity = 0.3; }
-    return { color, weight, dashArray: dash, opacity, hit };
-  }
-
-  function restyle(force) {
-    if (!map) return;
-    const litCodes = new Set();
-    arcs.forEach((a) => {
-      const s = arcStyle(a.leg);
-      if (s.hit) { litCodes.add(a.leg.from); litCodes.add(a.leg.to); }
-      const key = [s.color, s.weight, s.dashArray, s.opacity].join("|");
-      if (force || key !== a.styleKey) {
-        a.styleKey = key;
-        a.line.setStyle({ color: s.color, weight: s.weight, dashArray: s.dashArray, opacity: s.opacity });
-        if (s.hit) a.line.bringToFront();
-      }
-    });
-    const active = isActive();
-    pins.forEach((p, code) => {
-      const lit = active && litCodes.has(code);
-      const pressed = filter.tok === code;
-      if (lit !== p.lit || pressed !== p.pressed) {
-        p.lit = lit; p.pressed = pressed;
-        p.markers.forEach((m, i) => {
-          const node = m.getElement();
-          if (!node) return;
-          node.classList.toggle("is-lit", lit);
-          if (i === 1) node.setAttribute("aria-pressed", pressed ? "true" : "false");
-        });
-      }
-    });
-  }
-
-  /* ---- data sync ---- */
-  function collectLegs() {
-    const out = [];
-    (trips || []).forEach((t) => {
-      ["out", "ret"].forEach((dir) => {
-        ((t && t[dir]) || []).forEach((leg, i) => {
-          if (!leg) return;
-          out.push({ key: (leg.direction || dir) + ":" + t.id + ":" + (leg.seq != null ? leg.seq : i), leg });
-        });
+  function drawKey() {
+    keyEl.replaceChildren(...trips.map((t) => {
+      const b = make("button", `map__trip c-${t.color}`);
+      b.type = "button";
+      b.dataset.trip = t.id;
+      b.setAttribute("aria-pressed", String(picked === t.id));
+      const when = whenText(t, opts.now);
+      b.append(make("b", null, t.name), make("span", null, routeText(t)), make("span", null, [spanText(t.first, t.last), when].filter(Boolean).join(", ")));
+      b.addEventListener("click", () => {
+        picked = picked === t.id ? null : t.id;
+        for (const other of keyEl.children) other.setAttribute("aria-pressed", String(Number(other.dataset.trip) === picked));
+        draw();
       });
-    });
-    return out;
+      return b;
+    }));
   }
 
-  const legLabel = (l) => (l.flight_no || "Flight") + " " + (l.from || "?") + " to " + (l.to || "?");
+  const resized = new ResizeObserver(() => draw());
+  resized.observe(stage);
 
-  /* Three copies per airport (world offsets -360/0/+360) so the pin is visible
-     wherever an arc is drawn; only the middle one is in the tab order. */
-  function makePin(code, lat, lon, label) {
-    const markers = WORLD_OFFSETS.map((off) => {
-      const primary = off === 0;
-      const m = L.marker([lat, lon + off], {
-        icon: L.divIcon({ className: "hmap-pin", html: '<span class="hmap-pin__dot"></span>', iconSize: [22, 22], iconAnchor: [11, 11] }),
-        keyboard: primary, riseOnHover: true,
-      });
-      m.on("click", () => onSelectCode(code));
-      /* Leaflet 1.9 only turns Enter into a popup open, not a click, so wire it here. */
-      m.on("keypress", (e) => {
-        const k = e.originalEvent && e.originalEvent.keyCode;
-        if (k === 13 || k === 32) { e.originalEvent.preventDefault(); onSelectCode(code); }
-      });
-      m.addTo(pinLayer);
-      const node = m.getElement();
-      if (node) {
-        if (primary) { node.setAttribute("role", "button"); node.setAttribute("aria-label", label); node.setAttribute("aria-pressed", "false"); }
-        else { node.setAttribute("aria-hidden", "true"); }
-      }
-      if (primary) m.bindTooltip(label, { direction: "top", offset: [0, -8] });
-      return m;
-    });
-    return { markers, lat, lon, label, lit: false, pressed: false };
-  }
-
-  function syncAll() {
-    if (!map) return;
-    const legs = collectLegs();
-    const wantArcs = new Map();
-    const airports = new Map();
-    legs.forEach(({ key, leg }) => {
-      if (![leg.from_lat, leg.from_lon, leg.to_lat, leg.to_lon].every(finite)) return;
-      wantArcs.set(key, leg);
-      [["from", "from_lat", "from_lon"], ["to", "to_lat", "to_lon"]].forEach(([c, la, lo]) => {
-        const code = leg[c];
-        if (!code) return;
-        const cur = airports.get(code) || { lat: leg[la], lon: leg[lo], name: leg[c + "_name"], city: leg[c + "_city"], count: 0 };
-        cur.count++;
-        airports.set(code, cur);
-      });
-    });
-
-    /* arcs */
-    arcs.forEach((a, key) => { if (!wantArcs.has(key)) { arcLayer.removeLayer(a.line); arcs.delete(key); } });
-    wantArcs.forEach((leg, key) => {
-      const geo = [leg.from_lat, leg.from_lon, leg.to_lat, leg.to_lon].join(",");
-      let a = arcs.get(key);
-      const path = (!a || a.geo !== geo) ? gcPath(leg.from_lat, leg.from_lon, leg.to_lat, leg.to_lon) : null;
-      const rings = path ? WORLD_OFFSETS.map((off) => path.map((p) => [p[0], p[1] + off])) : null;
-      if (a) {
-        a.leg = leg; a.label = legLabel(leg);
-        if (rings) { a.line.setLatLngs(rings); a.geo = geo; a.path = path; }
-      } else {
-        const line = L.polyline(rings || [], { weight: 1.5, interactive: true, bubblingMouseEvents: false, lineCap: "round", lineJoin: "round" });
-        a = { leg, line, geo, path: path || [], styleKey: "", label: legLabel(leg) };
-        line.bindTooltip(() => a.label, { sticky: true });
-        line.on("click", () => { if (a.leg.flight_no) onSelectCode(a.leg.flight_no); });
-        line.addTo(arcLayer);
-        arcs.set(key, a);
-      }
-    });
-
-    /* airports */
-    pins.forEach((p, code) => { if (!airports.has(code)) { p.markers.forEach((m) => pinLayer.removeLayer(m)); pins.delete(code); } });
-    airports.forEach((ap, code) => {
-      const label = code + (ap.name ? " " + ap.name : "") + (ap.city ? ", " + ap.city : "") + ", " + ap.count + (ap.count === 1 ? " flight" : " flights");
-      const p = pins.get(code);
-      if (!p) pins.set(code, makePin(code, ap.lat, ap.lon, label));
-      else {
-        if (p.lat !== ap.lat || p.lon !== ap.lon) {
-          p.markers.forEach((m, i) => m.setLatLng([ap.lat, ap.lon + WORLD_OFFSETS[i]]));
-          p.lat = ap.lat; p.lon = ap.lon;
-        }
-        if (p.label !== label) {
-          p.label = label;
-          const n = p.markers[1].getElement();
-          if (n) n.setAttribute("aria-label", label);
-          p.markers[1].setTooltipContent(label);
-        }
-      }
-    });
-
-    emptyEl.hidden = arcs.size > 0 || pins.size > 0;
-    syncChips(legs);
-    syncSr(legs);
-    restyle(false);
-    maybeAutoFit();
-  }
-
-  function syncChips(legs) {
-    const dates = [];
-    legs.forEach(({ leg }) => { if (leg.date_local && dates.indexOf(leg.date_local) < 0) dates.push(leg.date_local); });
-    dates.sort();
-    const key = dates.join("|");
-    if (key !== dateKey) {
-      dateKey = key;
-      chipsEl.textContent = "";
-      dates.forEach((d) => {
-        const b = el("button", "chip", d);
-        b.type = "button"; b.dataset.date = d;
-        b.addEventListener("click", () => {
-          const next = filter.date === d ? null : d;
-          filter = { tok: null, date: next };
-          if (onSelectDate) { try { onSelectDate(next); } catch (e) { /* a shell bug must not break the map */ } }
-          paintChips(); restyle(false);
-        });
-        chipsEl.appendChild(b);
-      });
-    }
-    paintChips();
-  }
-  function paintChips() {
-    chipsEl.querySelectorAll(".chip").forEach((b) => {
-      const on = filter.date === b.dataset.date;
-      b.classList.toggle("is-active", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-  }
-
-  function syncSr(legs) {
-    const items = legs.filter(({ leg }) => leg.from && leg.to).map(({ leg }) =>
-      legLabel(leg) + (leg.date_local ? " on " + leg.date_local : "") +
-      (leg.live_state === "airborne" ? ", airborne" : leg.live_state === "on_ground" ? ", on the ground" : ""));
-    const key = items.join("\n");
-    if (key === srKey) return;
-    srKey = key;
-    srList.textContent = "";
-    items.forEach((t) => srList.appendChild(el("li", null, t)));
-  }
-
-  /* ---- fitting ---- */
-  const visibleSized = () => !!(map && visible && mapEl.clientWidth > 0 && mapEl.clientHeight > 0);
-  const codesKey = () => Array.from(pins.keys()).sort().join(",");
-
-  function boundsPoints() {
-    const pts = [];
-    arcs.forEach((a) => a.path.forEach((p) => pts.push(p)));
-    pins.forEach((p) => pts.push([p.lat, p.lon]));
-    return pts;
-  }
-
-  function doFit() {
-    const pts = boundsPoints();
-    if (!pts.length || !visibleSized()) return false;
-    fitting = true;
-    try {
-      map.invalidateSize({ pan: false, animate: false });
-      const pad = mapEl.clientWidth < 520 ? 24 : 40;
-      map.fitBounds(L.latLngBounds(pts), { padding: [pad, pad], maxZoom: 6, animate: false });
-    } finally { fitting = false; }
-    lastFitCodes = codesKey();
-    needFit = false;
-    return true;
-  }
-
-  /* Fit only on first draw or when the airport set changes, and never after the
-     user has panned or zoomed (until they press "Fit all"). */
-  function maybeAutoFit() {
-    if (!map) return;
-    const k = codesKey();
-    if (lastFitCodes === null || k !== lastFitCodes) needFit = true;
-    if (!needFit || userMoved) return;
-    if (!pins.size) { lastFitCodes = k; needFit = false; return; }
-    doFit();
-  }
-
-  fitBtn.addEventListener("click", () => { userMoved = false; if (map) doFit(); });
-
-  function doShowWork() {
-    if (!map || !visible) return;
-    fitting = true;
-    try { map.invalidateSize({ pan: false, animate: false }); } finally { fitting = false; }
-    maybeAutoFit();
-  }
-
-  /* ---- public API ---- */
   return {
-    update(newTrips, newFilter) {
-      if (destroyed) return;
-      try {
-        trips = Array.isArray(newTrips) ? newTrips : [];
-        const f = newFilter || {};
-        const next = { tok: f.tok || null, date: f.date || null };
-        const key = next.tok + "|" + next.date;
-        if (key !== lastFilterKey) { lastFilterKey = key; filter = next; }
-        if (map) syncAll();
-        else { const legs = collectLegs(); syncChips(legs); syncSr(legs); }
-      } catch (e) { /* never throw into the board */ }
+    update(nextTrips, nextOpts) {
+      const focused = document.activeElement && keyEl.contains(document.activeElement) ? document.activeElement.dataset.trip : null;
+      trips = nextTrips;
+      opts = nextOpts;
+      if (opts.hits || !trips.some((t) => t.id === picked)) picked = null;
+      const legs = trips.flatMap((trip) => trip.dirs.flatMap((d) => d.legs.map((l) => ({ key: l.key, leg: l.leg, trip, dir: d.dir }))));
+      const drawn = legs.filter((r) => located(r.leg))
+        .map((r) => ({ ...r, path: gcPath(r.leg.from_lat, r.leg.from_lon, r.leg.to_lat, r.leg.to_lon) }))
+        .filter((r) => r.path.length);
+      const paths = drawn.length ? unwrap(drawn.map((r) => r.path)) : [];
+      routes = drawn.map((r, i) => ({ ...r, path: paths[i] }));
+      list.replaceChildren(...legs.filter(({ leg }) => leg.from && leg.to).map(({ leg, trip }) => make("li", null,
+        `${trip.name}, ${[leg.flight_no, displayCode(leg.from_iata, leg.from)].filter(Boolean).join(" ")} to ${displayCode(leg.to_iata, leg.to)}${isAirborne(leg) ? ", in the air" : ""}`)));
+      drawKey();
+      if (focused) { const again = [...keyEl.children].find((b) => b.dataset.trip === focused); if (again) again.focus({ preventScroll: true }); }
+      draw();
     },
-    setTheme(t) {
-      theme = t === "light" ? "light" : "dark";
-      containerEl.setAttribute("data-theme", theme);
-      if (!map) return;
-      readColors();
-      restyle(true);
-      /* tokens may flip a frame after the caller toggles <html data-theme>; re-read once. */
-      requestAnimationFrame(() => { if (!destroyed && map) { readColors(); restyle(true); } });
-    },
-    show() {
-      if (destroyed) return;
-      visible = true;
-      containerEl.hidden = false;
-      if (map) doShowWork(); else boot();
-    },
-    hide() {
-      if (destroyed) return;
-      visible = false;
-      containerEl.hidden = true;
-    },
-    destroy() {
-      if (destroyed) return;
-      destroyed = true;
-      teardownMap();
-      containerEl.textContent = "";
-      containerEl.classList.remove("hmap");
-      containerEl.removeAttribute("data-theme");
-    },
-    /* test/diagnostic hook: no behaviour depends on it */
-    _debug() {
-      return {
-        ready: !!map, userMoved,
-        arcs: Array.from(arcs.entries()).map(([key, a]) => ({ key, path: a.path, styleKey: a.styleKey })),
-        pins: Array.from(pins.keys()),
-        map,
-      };
-    },
+    show() { shown = true; containerEl.hidden = false; draw(); },
+    hide() { shown = false; containerEl.hidden = true; },
+    destroy() { shown = false; resized.disconnect(); containerEl.replaceChildren(); containerEl.className = ""; },
   };
 }

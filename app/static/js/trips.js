@@ -1,5 +1,5 @@
 /* What the board shows, worked out from /api/trips. Pure: no DOM, no state. */
-import { clockAt, displayCode, layoverMs, parseUtc } from "./format.js";
+import { clockAt, displayCode, layoverMs, parseUtc, relativeText } from "./format.js";
 
 const DAY = 86400000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -56,6 +56,13 @@ export function routeText(trip) {
   const back = placeOf(b.legs[0].leg, "from"), home = placeOf(b.legs[b.legs.length - 1].leg, "to");
   if (!back || home !== from) return `${from} to ${to}`;
   return back === to ? `${from} to ${to} and back` : `${from} to ${to}, home from ${back}`;
+}
+
+/** "departs in 2d 4h", "lands in 3h", or "landed 2h ago" once the last flight is down. */
+export function whenText(trip, now) {
+  const legs = trip.legs.map((l) => l.leg);
+  const current = legs.find(isAirborne) || legs.filter((l) => (arrMs(l) ?? 0) > now).sort((a, b) => depMs(a) - depMs(b))[0];
+  return relativeText(current || legs[legs.length - 1], now);
 }
 
 /** "Jan 1 to 26", "Jan 30 to Feb 2", "Jan 1" */
