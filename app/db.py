@@ -179,7 +179,18 @@ def _m3_identities(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_identities_seen ON identities(last_seen)")
 
 
-MIGRATIONS = [(1, _m1_base_schema), (2, _m2_lifecycle), (3, _m3_identities)]
+def _m4_person_colors(conn):
+    """v4: one board colour per person, kept for good so nobody changes colour
+    between visits. Existing people get theirs in the order they first posted."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS person_colors ( owner_id TEXT PRIMARY KEY, color    INTEGER NOT NULL)"
+    )
+    owners = conn.execute("SELECT owner_id FROM trips GROUP BY owner_id ORDER BY MIN(created_at), MIN(id)")
+    for r in owners.fetchall():
+        assign_color(conn, r["owner_id"])
+
+
+MIGRATIONS = [(1, _m1_base_schema), (2, _m2_lifecycle), (3, _m3_identities), (4, _m4_person_colors)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -210,6 +221,27 @@ def migrate(conn):
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
         version = number
+
+
+# --- person colours ---
+# How many colours the front end has (--p1 to --p6 in app/static/css/theme.css).
+PERSON_COLORS = 6
+
+
+def assign_color(conn, owner_id: str) -> None:
+    """Give a person a colour unless they have one: the colour the fewest people with
+    trips on file are using, lowest number first. Runs in the caller's transaction."""
+    if conn.execute("SELECT 1 FROM person_colors WHERE owner_id = ?", (owner_id,)).fetchone():
+        return
+    used = dict.fromkeys(range(PERSON_COLORS), 0)
+    for r in conn.execute(
+        "SELECT color, COUNT(*) AS n FROM person_colors "
+        "WHERE owner_id IN (SELECT owner_id FROM trips) GROUP BY color"
+    ).fetchall():
+        if r["color"] in used:
+            used[r["color"]] = r["n"]
+    color = min(used, key=lambda c: (used[c], c))
+    conn.execute("INSERT INTO person_colors (owner_id, color) VALUES (?,?)", (owner_id, color))
 
 
 # --- caches ---

@@ -706,6 +706,7 @@ def _insert_trip(
         )
         trip_id = cur.lastrowid
         _insert_legs(conn, trip_id, legs)
+        db.assign_color(conn, owner_id)
     if upsert_tz_user and tz:
         db.upsert_user(owner_id, owner_name, tz)
     return trip_id

@@ -2,6 +2,7 @@
 real ES module through Node (no browser needed)."""
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -72,3 +73,42 @@ def test_landed_follows_the_revised_arrival_not_the_schedule():
     late = leg(arr_utc_est="2026-10-10 18:00Z")
     assert status(late, T["after"])["label"] != "Landed"
     assert status(late, "2026-10-10T18:30:00Z")["label"] == "Landed"
+
+
+def call(fn: str, *args):
+    script = (
+        f"import {{ {fn} }} from {json.dumps(MODULE.as_uri())};"
+        f"console.log(JSON.stringify({fn}(...{json.dumps(args)})));"
+    )
+    out = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"},
+    )
+    return json.loads(out.stdout)
+
+
+def test_one_departure_on_all_three_clocks():
+    """11:10 PM in San Francisco is already the next day in New York."""
+    stamp = "2027-01-16 23:10-08:00"
+    show = {m: call("clockAt", stamp, m, "America/New_York") for m in ("mine", "airport", "utc")}
+    assert (show["mine"]["date"], show["mine"]["time"]) == ("2027-01-17", "2:10 AM")
+    assert (show["airport"]["date"], show["airport"]["time"]) == ("2027-01-16", "11:10 PM")
+    assert (show["utc"]["date"], show["utc"]["time"]) == ("2027-01-17", "07:10")
+    assert len({s["ms"] for s in show.values()}) == 1
+
+
+def test_time_without_a_zone_reads_the_same_on_every_clock():
+    got = [call("clockAt", "2027-01-16 09:05", m, "Asia/Tokyo") for m in ("mine", "airport", "utc")]
+    assert got == [{"date": "2027-01-16", "time": "9:05 AM", "ms": None}] * 3
+    assert call("clockAt", None, "mine", "Asia/Tokyo") is None
+
+
+def test_layover_and_a_connection_that_leaves_too_early():
+    first = {"to": "YSSY", "arr_utc": "2027-01-17 22:20Z"}
+    assert call("layoverMs", first, {"from": "YSSY", "dep_utc": "2027-01-18 01:25Z"}) == (3 * 60 + 5) * 60000
+    assert call("layoverMs", first, {"from": "YSSY", "dep_utc": "2027-01-16 01:25Z"}) < 0
+    assert call("layoverMs", first, {"from": "NZAA", "dep_utc": "2027-01-18 01:25Z"}) is None
+    assert call("layoverMs", first, {"from": "YSSY", "dep_utc": None}) is None
