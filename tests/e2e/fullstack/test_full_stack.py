@@ -142,7 +142,7 @@ def test_add_view_map_edit_remove(page):
 
     # Filtering by an airport token works from the keyboard-reachable button.
     page.locator("button.tok", has_text="HKG").first.click()
-    expect(page.locator("#filterStatus")).to_contain_text("HKG")
+    expect(page.locator("#clearFilter")).to_have_text("Clear HKG")
     page.click("#clearFilter")
 
     # Map view renders the real Leaflet with an arc and markers.

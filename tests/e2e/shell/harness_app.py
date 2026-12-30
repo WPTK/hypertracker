@@ -151,12 +151,26 @@ def payload(mode: str):
     )
     eli = flight("out", 0, "DL1200", "KJAX", "KATL", -6 * H, 1 * H, -4, -4, now)
     trips = [
-        {"id": 1, "owner_id": "o-alex", "owner_name": "Alex", "out": [alex_out], "ret": [alex_ret]},
-        {"id": 2, "owner_id": "o-alex", "owner_name": "Alex", "out": [alex2_a, alex2_b], "ret": []},
-        {"id": 3, "owner_id": "o-bailey", "owner_name": "Bailey", "out": [bailey], "ret": []},
-        {"id": 4, "owner_id": "o-casey", "owner_name": "Casey", "out": [casey], "ret": []},
-        {"id": 5, "owner_id": "o-dana", "owner_name": "Dana", "out": [dana], "ret": []},
-        {"id": 6, "owner_id": "o-eli", "owner_name": "Eli", "out": [eli], "ret": []},
+        {
+            "id": 1,
+            "owner_id": "o-alex",
+            "owner_name": "Alex",
+            "color": 0,
+            "out": [alex_out],
+            "ret": [alex_ret],
+        },
+        {
+            "id": 2,
+            "owner_id": "o-alex",
+            "owner_name": "Alex",
+            "color": 0,
+            "out": [alex2_a, alex2_b],
+            "ret": [],
+        },
+        {"id": 3, "owner_id": "o-bailey", "owner_name": "Bailey", "color": 1, "out": [bailey], "ret": []},
+        {"id": 4, "owner_id": "o-casey", "owner_name": "Casey", "color": 2, "out": [casey], "ret": []},
+        {"id": 5, "owner_id": "o-dana", "owner_name": "Dana", "color": 3, "out": [dana], "ret": []},
+        {"id": 6, "owner_id": "o-eli", "owner_name": "Eli", "color": 4, "out": [eli], "ret": []},
     ]
     if mode == "empty":
         trips = []
@@ -166,10 +180,14 @@ def payload(mode: str):
                 "id": 7,
                 "owner_id": "o-fay",
                 "owner_name": "Fay",
+                "color": 5,
                 "out": [flight("out", 0, "DL77", "KATL", "KDEN", 8 * H, 3 * H, -4, -6, now)],
                 "ret": [],
             }
         )
+    elif mode == "bad_connection":
+        early = flight("out", 1, "DL1200", "KATL", "KDEN", 15 * H, 4 * H, -4, -6, now)
+        trips[1]["out"] = [alex2_a, early]
     elif mode == "no_air":
         alex_out["live_state"] = None
     return {
