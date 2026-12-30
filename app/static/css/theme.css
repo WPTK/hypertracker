@@ -1,0 +1,187 @@
+/* Theme: WPTK Bell as Hypertracker uses it. Tokens, type, top bar and shared controls.
+   Square corners, no shadow, no gradient. The chrome is black and white: color belongs to
+   people (--t, set by .c-0 to .c-5) and to nothing else on the page.
+   Dark is the default with no attribute; light is data-theme="light".
+   Every pair below is checked by tools/contrast_check.py (4.5:1 text, 3:1 borders). */
+
+@font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  --font: "Overused Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --maxw: 1360px;
+  --gutter: clamp(16px, 2.5vw, 34px);
+
+  --page: #0c0c0c;
+  --card: #1c1c1c;
+  --text-0: #ffffff;
+  --text-1: #a6a6a6;
+  --line: #7a7a7a;
+  --line-faint: #3a3a3a;
+  --line-control: #ffffff;
+  --danger: #ff8573;
+  --hover: rgba(255, 255, 255, 0.14);
+  --backdrop: rgba(0, 0, 0, 0.72);
+  --st-landed: #a6a6a6;
+  --st-delayed: #f0b028;
+  --st-cancelled: #ff8573;
+  --st-unverified: #c9b48f;
+
+  /* How much of a person's color goes into their trip's ground and their date strips. */
+  --mix: 30%;
+  --mix2: 58%;
+  --p1: #26804f; --p1-on: #ffffff;
+  --p2: #d81b7a; --p2-on: #ffffff;
+  --p3: #8fb4ff; --p3-on: #000000;
+  --p4: #f58a3c; --p4-on: #000000;
+  --p5: #8557d6; --p5-on: #ffffff;
+  --p6: #5fd3dc; --p6-on: #000000;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --page: #e9e9e4;
+  --card: #ffffff;
+  --text-0: #000000;
+  --text-1: #565656;
+  --line: #808080;
+  --line-faint: #cfcfcb;
+  --line-control: #000000;
+  --danger: #a01c10;
+  --hover: rgba(0, 0, 0, 0.08);
+  --backdrop: rgba(0, 0, 0, 0.55);
+  --st-landed: #565656;
+  --st-delayed: #8a5e00;
+  --st-cancelled: #a01c10;
+  --st-unverified: #7f6a45;
+  --mix: 16%;
+  --mix2: 34%;
+  --p1: #1f6b45; --p1-on: #ffffff;
+  --p2: #c4006a; --p2-on: #ffffff;
+  --p3: #1b2f6b; --p3-on: #ffffff;
+  --p4: #b84a00; --p4-on: #ffffff;
+  --p5: #7a4fc4; --p5-on: #ffffff;
+  --p6: #007f96; --p6-on: #ffffff;
+  color-scheme: light;
+}
+
+/* A person's color: --t the fill, --on the text on it, --ground and --strip the two tints. */
+.c-0 { --t: var(--p1); --on: var(--p1-on); }
+.c-1 { --t: var(--p2); --on: var(--p2-on); }
+.c-2 { --t: var(--p3); --on: var(--p3-on); }
+.c-3 { --t: var(--p4); --on: var(--p4-on); }
+.c-4 { --t: var(--p5); --on: var(--p5-on); }
+.c-5 { --t: var(--p6); --on: var(--p6-on); }
+/* The three light fills of the dark theme need thinner tints to keep white text readable. */
+:root:not([data-theme="light"]) :is(.c-2, .c-3, .c-5) { --mix: 20%; --mix2: 40%; }
+:is(.c-0, .c-1, .c-2, .c-3, .c-4, .c-5) {
+  --ground: color-mix(in srgb, var(--t) var(--mix), var(--card));
+  --strip: color-mix(in srgb, var(--t) var(--mix2), var(--card));
+}
+
+/* ===== Base ===== */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text-0);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.4;
+  letter-spacing: 0.005em;
+}
+h1, h2, h3, h4, p { margin: 0; }
+h1, h2, h3, h4 { font-weight: 700; line-height: 1.15; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { background: var(--hover); }
+button, input { font: inherit; letter-spacing: inherit; }
+.wrap { width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter); }
+[hidden] { display: none !important; }
+.sr-only {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.skip-link { position: absolute; left: -9999px; z-index: 100; padding: 10px 14px; background: var(--card); color: var(--text-0); }
+.skip-link:focus { left: 12px; top: 12px; }
+:where(a, button, input, [tabindex]):focus-visible { outline: 3px solid var(--text-0); outline-offset: 2px; }
+main:focus { outline: none; }
+
+/* ===== Top bar: black in both themes ===== */
+.nav { --text-0: #ffffff; --text-1: #a6a6a6; --line-control: #ffffff; --card: #000000; --page: #000000; --hover: rgba(255, 255, 255, 0.18); background: #000000; color: #ffffff; }
+.nav__in { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 68px; padding-top: 12px; padding-bottom: 12px; }
+.nav__brand { font-size: 20px; font-weight: 600; letter-spacing: -0.03em; text-decoration: none; }
+.nav__sep { color: var(--text-1); }
+.nav__here { font-size: 15px; font-weight: 600; text-decoration: none; }
+.nav__space { flex: 1; }
+.nav form { margin: 0; }
+.nav__name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.nav__admin { font-size: 14px; color: var(--text-1); }
+
+.theme-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 10px; border: 1px solid var(--line-control); background: transparent; color: var(--text-0); font-size: 14px; cursor: pointer; }
+.theme-toggle:hover { background: var(--hover); }
+.theme-toggle__track { position: relative; width: 40px; height: 22px; border: 1px solid var(--line-control); }
+.theme-toggle__thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; background: var(--text-0); }
+:root[data-theme="light"] .theme-toggle__thumb { left: 20px; }
+
+/* ===== Buttons and chips ===== */
+.btn, .chip {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 40px; padding: 7px 16px;
+  border: 1px solid var(--line-control); border-radius: 0;
+  background: var(--card); color: var(--text-0);
+  font-size: 15px; font-weight: 600; line-height: 1.2;
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.btn:hover, .chip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+.btn[disabled] { cursor: not-allowed; border-style: dashed; background: transparent; color: var(--text-1); }
+.btn--primary { background: var(--text-0); color: var(--page); }
+.btn--primary:hover { background-image: none; background: var(--text-1); }
+.btn--ghost { background: transparent; border-color: transparent; }
+.btn--danger { border-color: var(--danger); color: var(--danger); }
+.btn--sm { min-height: 36px; padding: 5px 14px; font-size: 14px; }
+.chip.is-active, .chip[aria-pressed="true"] { background: var(--text-0); background-image: none; color: var(--page); }
+.swatch { flex: none; width: 14px; height: 14px; background: var(--t); }
+
+/* ===== Fields ===== */
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field__label { font-size: 15px; font-weight: 600; }
+.field__hint { font-size: 14px; color: var(--text-1); }
+.field__error { font-size: 14px; font-weight: 600; color: var(--danger); }
+.input { display: block; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-control); border-radius: 0; background: var(--card); color: var(--text-0); font-size: 16px; line-height: 1.3; }
+.input::placeholder { color: var(--text-1); opacity: 1; }
+.input[aria-invalid="true"] { border: 2px solid var(--danger); padding: 7px 11px; }
+
+/* ===== Status: a marker shape and a word, never color alone ===== */
+.status { --st: var(--text-1); display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 10px; border: 1px solid var(--st); color: var(--text-0); font-size: 14px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.status::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--st); }
+.status--scheduled { padding-right: 0; border-color: transparent; font-weight: 400; }
+.status--scheduled::before { background: transparent; border: 2px solid var(--st); }
+.status--airborne { --st: var(--t); background: var(--t); color: var(--on); }
+.status--airborne::before { background: var(--on); }
+.status--ground { --st: var(--text-0); }
+.status--ground::before { border-radius: 0; }
+.status--landed { --st: var(--st-landed); }
+.status--landed::before { border-radius: 0; background: transparent; border: 2px solid var(--st); }
+.status--delayed { --st: var(--st-delayed); }
+.status--delayed::before { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.status--cancelled { --st: var(--st-cancelled); }
+.status--cancelled::before { border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.status--unverified { --st: var(--st-unverified); border-style: dashed; }
+.status--unverified::before { background: transparent; border: 2px dashed var(--st); }
+
+/* ===== Notes: black (white in dark) is for "look at this" ===== */
+.alertbar { padding: 11px 16px; background: var(--text-0); color: var(--page); font-size: 15px; font-weight: 600; }
+
+/* ===== Dialog ===== */
+dialog.dialog { margin: auto; padding: 0; border: 0; background: var(--card); color: var(--text-0); }
+dialog.dialog::backdrop { background: var(--backdrop); }
+
+@media (pointer: coarse) {
+  .btn, .btn--sm, .chip, .theme-toggle { min-height: 44px; min-width: 44px; }
+}

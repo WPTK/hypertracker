@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -19,10 +20,10 @@ SHOTS = HERE / "screenshots"
 SHOTS.mkdir(exist_ok=True)
 
 
-def load(page, url, people=5):
+def load(page, url, trips=6):
     page.goto(url)
-    page.wait_for_selector(".person")
-    assert page.locator(".person").count() == people
+    page.wait_for_selector(".trip")
+    assert page.locator(".trip").count() == trips
 
 
 # ---------- basics ----------
@@ -41,7 +42,7 @@ def test_renders_clean_and_screenshots(make_page, base_url, theme, size):
     # no horizontal scroll
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     # every dep/day label stays on one line
-    assert page.evaluate("""() => [...document.querySelectorAll('.leg__day,.leg__dep')]
+    assert page.evaluate("""() => [...document.querySelectorAll('.leg__day,.leg__time')]
         .every(e => e.getBoundingClientRect().height < 2.2 * parseFloat(getComputedStyle(e).lineHeight || 24))""")
     page.screenshot(path=str(SHOTS / f"board-{size[0]}-{theme}.png"), full_page=True)
     assert errors == []
@@ -50,23 +51,24 @@ def test_renders_clean_and_screenshots(make_page, base_url, theme, size):
 def test_content_of_legs(make_page, base_url):
     page, errors = make_page()
     load(page, base_url + "/")
-    # In the air strip
-    strip = page.locator("#airborne")
-    assert strip.is_visible()
-    assert "Alex" in strip.inner_text() and "DL1200" in strip.inner_text()
+    # The big banner shows who is in the air, with the countdown and how far along they are
+    now = page.locator("#next")
+    assert "In the air now" in now.inner_text() and "Alex" in now.inner_text()
+    assert "Lands in" in now.inner_text() and "DL1200" in now.inner_text()
+    assert now.locator(".track__done").evaluate("e => e.style.width") in ("33%", "34%")
     # status chips exist with text labels
     labels = set(page.locator(".leg .status").all_inner_texts())
     assert {"Airborne", "On ground", "Scheduled", "Landed", "Unverified"} <= labels
     # IATA primary, city secondary, arrival, relative text
     first = page.locator(".leg").first
     txt = first.inner_text()
-    assert "DEN" in txt and "JAX" in txt and "Denver to Jacksonville" in txt
-    assert "Arrives" in txt and "lands in" in txt
+    assert "DEN" in txt and "JAX" in txt and "Denver" in txt and "Jacksonville" in txt
+    assert "lands in" in txt
     assert "Boeing 737-900" in txt and "6 yrs" in txt and "N841DN" in txt
     # FlightAware: only where fa_url exists, accessible name, safe attrs
     fa = page.get_by_role("link", name="FlightAware for DL1200").first
     assert fa.get_attribute("target") == "_blank" and "noopener" in fa.get_attribute("rel")
-    dana = page.locator(".person", has_text="Dana")
+    dana = page.locator(".trip", has_text="Dana")
     assert dana.get_by_role("link", name="FlightAware").count() == 0
     assert "Entered by hand" in dana.inner_text()
     assert (
@@ -93,7 +95,7 @@ def test_edit_remove_only_for_owner(make_page, base_url):
 def test_touch_targets_44px(make_page, base_url):
     page, _ = make_page(width=390, height=844, mobile=True)
     load(page, base_url + "/")
-    small = page.evaluate("""() => [...document.querySelectorAll('.btn, .chip, .wptk-theme-toggle')]
+    small = page.evaluate("""() => [...document.querySelectorAll('.btn, .chip, .theme-toggle')]
         .filter(e => e.offsetParent).map(e => [e.className, Math.round(e.getBoundingClientRect().height)])
         .filter(x => x[1] < 44)""")
     assert small == []
@@ -117,7 +119,7 @@ def test_keyboard_filter(make_page, base_url):
     code = page.evaluate("document.activeElement.dataset.tok")
     page.keyboard.press("Enter")
     assert page.evaluate("document.activeElement.getAttribute('aria-pressed')") == "true"
-    assert code in status.inner_text() and "match" in status.inner_text()
+    assert code in page.locator("#clearFilter").inner_text() and "flights" in status.inner_text()
     assert page.locator(".leg.is-hit").count() >= 1
     assert page.locator(".leg.is-dim").count() >= 1
     assert page.locator("#clearFilter").is_visible()
@@ -133,15 +135,64 @@ def test_keyboard_filter(make_page, base_url):
     assert errors == []
 
 
-def test_day_chip_filter(make_page, base_url):
+def test_calendar_day_filter(make_page, base_url):
     page, _ = make_page()
     load(page, base_url + "/")
-    chips = page.locator("#dayChips button.chip")
-    assert chips.count() >= 2
-    chips.nth(0).focus()
+    days = page.locator("#calendar button")
+    assert days.count() >= 2
+    assert "flying" in days.nth(0).get_attribute("aria-label")
+    days.nth(0).focus()
     page.keyboard.press("Enter")
-    assert page.locator("#dayChips button.chip").nth(0).get_attribute("aria-pressed") == "true"
+    assert days.nth(0).get_attribute("aria-pressed") == "true"
     assert page.locator(".leg.is-hit").count() >= 1
+    # trips with nothing that day leave the page, and come back
+    assert 0 < page.locator(".trip:visible").count() < 6
+    page.keyboard.press("Enter")
+    assert page.locator(".trip:visible").count() == 6
+
+
+def test_person_filter_narrows_trips_and_calendar(make_page, base_url):
+    page, errors = make_page()
+    load(page, base_url + "/")
+    people = page.get_by_role("group", name="Show trips by")
+    assert people.get_by_role("button").all_inner_texts()[0] == "Everyone"
+    people.get_by_role("button", name="Alex").click()
+    assert page.locator(".trip:visible h3").all_inner_texts() == ["Alex", "Alex"]
+    assert set(page.locator("#calendar .lane--fly").all_inner_texts()) == {"Alex"}
+    people.get_by_role("button", name="Everyone").click()
+    assert page.locator(".trip:visible").count() == 6
+    assert errors == []
+
+
+def test_time_switch_changes_every_clock_and_is_remembered(make_page, base_url):
+    page, errors = make_page()
+    load(page, base_url + "/")
+    leg = page.locator(".leg", has_text="JAX").filter(has_text="DEN").first
+    times = {}
+    for name in ("My time", "Airport time", "UTC"):
+        button = page.locator("#timeMode").get_by_role("button", name=name)
+        button.click()
+        assert button.get_attribute("aria-pressed") == "true"
+        times[name] = leg.locator(".leg__time").all_inner_texts()
+    assert "M" not in "".join(times["UTC"])  # 24-hour, no AM or PM
+    # Denver and Jacksonville are two hours apart, so airport time cannot match UTC at both ends
+    assert times["Airport time"] != times["UTC"]
+    page.reload()
+    page.wait_for_selector(".trip")
+    assert page.locator('[data-mode="utc"]').get_attribute("aria-pressed") == "true"
+    assert page.locator(".leg", has_text="JAX").first.locator(".leg__time").first.inner_text() in times["UTC"]
+    assert errors == []
+
+
+def test_layover_and_impossible_connection(make_page, base_url, harness):
+    page, _ = make_page()
+    load(page, base_url + "/")
+    assert "1h in Atlanta" in page.locator(".legs__stop").all_inner_texts()
+    harness(mode="bad_connection")
+    page.reload()
+    page.wait_for_selector(".trip")
+    note = page.locator(".trip .alertbar").inner_text()
+    assert note == "Check the date on DL1200. It leaves Atlanta 24h before UA100 lands there."
 
 
 def test_focus_preserved_and_filter_auto_clears(make_page, base_url, harness):
@@ -151,7 +202,7 @@ def test_focus_preserved_and_filter_auto_clears(make_page, base_url, harness):
     key = page.evaluate("document.activeElement.dataset.key")
     harness(mode="extra")
     page.clock.run_for(61000)
-    page.wait_for_selector(".person:has-text('Fay')")
+    page.wait_for_selector(".trip:has-text('Fay')")
     assert page.evaluate("document.activeElement.dataset.key") == key
     # now filter on a code that disappears
     page.locator('button.tok[data-tok="DEN"]').first.click()
@@ -161,10 +212,7 @@ def test_focus_preserved_and_filter_auto_clears(make_page, base_url, harness):
     page.clock.run_for(61000)
     page.wait_for_selector(".empty")
     assert page.locator(".leg.is-dim").count() == 0
-    assert (
-        "cleared the filter" in page.locator("#filterStatus").inner_text()
-        or "Nothing on the board" in page.locator("#filterStatus").inner_text()
-    )
+    assert page.locator("#filters").is_hidden()
     assert page.get_by_role("button", name="Add a trip").count() == 2
     assert errors == []
 
@@ -175,12 +223,12 @@ def test_focus_preserved_and_filter_auto_clears(make_page, base_url, harness):
 def test_304_keeps_dom_and_sends_etag(make_page, base_url, harness):
     page, _ = make_page(clock=True)
     load(page, base_url + "/")
-    page.evaluate("document.querySelector('.person').__mark = 1")
+    page.evaluate("document.querySelector('.trip').__mark = 1")
     page.clock.run_for(61000)
     page.wait_for_timeout(300)
     log = harness.log()
     assert len(log) >= 2 and log[0]["inm"] is None and log[1]["inm"]
-    assert page.evaluate("document.querySelector('.person').__mark") == 1
+    assert page.evaluate("document.querySelector('.trip').__mark") == 1
 
 
 def test_failed_poll_keeps_board_and_shows_banner(make_page, base_url, harness):
@@ -189,12 +237,12 @@ def test_failed_poll_keeps_board_and_shows_banner(make_page, base_url, harness):
     harness(fail=True)
     page.clock.run_for(61000)
     page.wait_for_selector("#staleBanner:not([hidden])")
-    assert page.locator(".person").count() == 5
+    assert page.locator(".trip").count() == 6
     assert "Could not refresh the board" in page.locator("#staleText").inner_text()
     harness(fail=False)
     page.get_by_role("button", name="Try again now").click()
     page.wait_for_selector("#staleBanner", state="hidden")
-    assert page.locator(".person").count() == 5
+    assert page.locator(".trip").count() == 6
     # the 503 itself is the only console noise allowed
     assert all("503" in e for e in errors), errors
 
@@ -204,11 +252,11 @@ def test_first_load_failure_has_retry(make_page, base_url, harness):
     page, errors = make_page(clock=True)
     page.goto(base_url + "/")
     page.wait_for_selector("text=Could not load the board")
-    assert page.locator(".person").count() == 0
+    assert page.locator(".trip").count() == 0
     harness(fail=False)
     page.get_by_role("button", name="Try again").click()
-    page.wait_for_selector(".person")
-    assert page.locator(".person").count() == 5
+    page.wait_for_selector(".trip")
+    assert page.locator(".trip").count() == 6
 
 
 def test_polling_pauses_while_dialog_open(make_page, base_url, harness):
@@ -238,7 +286,9 @@ def test_hidden_tab_pauses_polling(make_page, base_url, harness):
 
 
 def test_relative_text_updates_without_rerender(make_page, base_url):
-    page, _ = make_page(clock=True)
+    # Midnight rebuilds the board (Today, Tomorrow), so run this where it is about noon.
+    hours_to_noon = 12 - time.gmtime().tm_hour
+    page, _ = make_page(clock=True, timezone=f"Etc/GMT{-hours_to_noon:+d}" if hours_to_noon else "Etc/GMT")
     load(page, base_url + "/")
     page.evaluate("document.querySelector('.leg').__mark = 7")
     before = page.locator(".leg").first.locator(".leg__rel").inner_text()
@@ -288,7 +338,7 @@ def test_theme_persists_and_first_visit_honours_system(make_page, base_url):
     page.get_by_role("button", name=" theme. Switch to dark.", exact=False).click()
     assert page.evaluate("localStorage.getItem('wptk-theme')") == "dark"
     page.reload()
-    page.wait_for_selector(".person")
+    page.wait_for_selector(".trip")
     assert page.evaluate("document.documentElement.getAttribute('data-theme')") is None
 
 
@@ -299,7 +349,7 @@ def test_gated_and_auth_messages(make_page, base_url, harness):
     assert "isn't set up" in page.locator("#authNote").inner_text()
     assert page.locator("#board").count() == 0
     page.goto(base_url + "/?auth=not_member")
-    page.wait_for_selector(".person")
+    page.wait_for_selector(".trip")
     assert "isn't in the server" in page.locator("#authNote").inner_text()
     assert errors == []
 
@@ -307,7 +357,7 @@ def test_gated_and_auth_messages(make_page, base_url, harness):
 def test_manage_fragment_seeded(make_page, base_url):
     page, _ = make_page()
     page.goto(base_url + "/#manage=12.abc")
-    page.wait_for_selector(".person")
+    page.wait_for_selector(".trip")
     assert page.evaluate("location.hash") == ""
     assert "Manage link saved" in page.locator("#authNote").inner_text()
 
@@ -329,7 +379,7 @@ def test_axe(make_page, base_url, axe_js, theme):
 def test_reduced_motion_has_no_transitions(make_page, base_url):
     page, _ = make_page(reduced=True)
     load(page, base_url + "/")
-    durations = page.evaluate("""() => [...document.querySelectorAll('.btn,.chip,.hub-card,.wptk-theme-toggle,.wptk-theme-toggle__thumb')]
+    durations = page.evaluate("""() => [...document.querySelectorAll('.btn,.chip,.theme-toggle,.theme-toggle__thumb')]
         .map(e => getComputedStyle(e).transitionDuration).filter(d => d !== '0s')""")
     assert durations == []
 

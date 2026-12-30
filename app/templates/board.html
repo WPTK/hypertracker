@@ -10,96 +10,91 @@
 <link rel="icon" href="data:,">
 <meta name="description" content="Who is flying where, and when they land.">
 <script src="{{ assets }}/js/theme-init.js"></script>
-<link rel="preload" href="{{ assets }}/wptk/fonts/Manrope-VariableFont_wght.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="{{ assets }}/wptk/tokens.css">
-<link rel="stylesheet" href="{{ assets }}/wptk/wptk.css">
-<link rel="stylesheet" href="{{ assets }}/css/wptk-ext.css">
+<link rel="preload" href="{{ assets }}/fonts/OverusedGrotesk-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ assets }}/css/theme.css">
 <link rel="stylesheet" href="{{ assets }}/css/app.css">
 <link rel="stylesheet" href="{{ assets }}/css/map.css">
 <link rel="stylesheet" href="{{ assets }}/css/form.css">
 </head>
-<body class="wptk">
+<body>
 <a class="skip-link" href="#main">Skip to the board</a>
 
-<header class="wptk-nav">
-  <nav class="wptk-nav__inner" aria-label="Primary">
-    <a class="wptk-nav__back" href="/">WPTK</a>
-    <span class="wptk-nav__sep" aria-hidden="true">/</span>
-    <a class="wptk-nav__here" href="." aria-current="page">Hypertracker</a>
-    <span class="wptk-nav__spacer"></span>
-    <button type="button" class="wptk-theme-toggle" id="themeToggle">
-      <span class="wptk-theme-toggle__track" aria-hidden="true"><span class="wptk-theme-toggle__thumb"></span></span>
-      <span class="wptk-theme-toggle__text" id="themeLabel">Dark</span><span class="sr-only"> theme. Switch to light.</span>
+<header class="nav">
+  <nav class="wrap nav__in" aria-label="Primary">
+    <a class="nav__brand" href="/">WPTK</a>
+    <span class="nav__sep" aria-hidden="true">/</span>
+    <a class="nav__here" href="." aria-current="page">Hypertracker</a>
+    <span class="nav__space"></span>
+    {% if user %}
+      <span class="nav__name">{{ user.name }}</span>{% if is_admin %}<span class="nav__admin">admin</span>{% endif %}
+      <form method="post" action="logout"><button type="submit" class="btn btn--sm">Log out</button></form>
+    {% elif discord_enabled %}
+      <a class="btn btn--sm" href="login">Log in with Discord</a>
+    {% endif %}
+    <button type="button" class="theme-toggle" id="themeToggle">
+      <span class="theme-toggle__track" aria-hidden="true"><span class="theme-toggle__thumb"></span></span>
+      <span class="theme-toggle__text" id="themeLabel">Dark</span><span class="sr-only"> theme. Switch to light.</span>
     </button>
   </nav>
 </header>
 
-<main id="main" class="wptk-container" tabindex="-1">
-  <div class="page-head">
-    <div>
-      <h1>Hypertracker</h1>
-    </div>
-    <div class="account">
-      {% if user %}
-        <span class="account__name">{{ user.name }}</span>{% if is_admin %}<span class="account__admin">admin</span>{% endif %}
-        <form method="post" action="logout"><button type="submit" class="btn btn--sm">Log out</button></form>
-      {% elif discord_enabled %}
-        <a class="btn btn--sm" href="login">Log in with Discord</a>
-      {% endif %}
-    </div>
-  </div>
-
-  <p class="notice" id="authNote" hidden></p>
-  <noscript><p class="notice">The board needs JavaScript to load trips.</p></noscript>
-
-  {% if gated %}
-  <section class="hub-card gate" aria-labelledby="gateTitle">
-    <h2 class="hub-title" id="gateTitle">This board is members-only</h2>
-    {% if discord_enabled %}<p><a class="btn btn--primary" href="login">Log in with Discord</a></p>{% endif %}
-  </section>
-  {% else %}
-  <div class="toolbar">
-    <div class="toolbar__group" role="group" aria-label="View">
+<main id="main" tabindex="-1">
+  <div class="wrap head">
+    <h1>Hypertracker</h1>
+    {% if not gated %}
+    <div class="head__tools">
       <button type="button" class="chip" id="viewBoard" aria-pressed="true">Board</button>
       <button type="button" class="chip" id="viewMap" aria-pressed="false">Map</button>
+      <button type="button" class="btn btn--primary" id="openAdd">Add a trip</button>
     </div>
-    <div class="toolbar__spacer"></div>
-    <button type="button" class="btn btn--primary" id="openAdd">Add a trip</button>
+    {% endif %}
   </div>
 
-  <div class="filterbar">
-    <p class="filterbar__text" id="filterStatus" role="status">Loading the board.</p>
-    <button type="button" class="btn btn--sm" id="clearFilter" hidden>Clear filter</button>
+  <div class="wrap">
+    <p class="notice" id="authNote" hidden></p>
+    <noscript><p class="notice">The board needs JavaScript to load trips.</p></noscript>
+    {% if gated %}
+    <section class="gate" aria-labelledby="gateTitle">
+      <h2 id="gateTitle">This board is members-only</h2>
+      {% if discord_enabled %}<p><a class="btn btn--primary" href="login">Log in with Discord</a></p>{% endif %}
+    </section>
+    {% else %}
+    <div class="banner alertbar" id="staleBanner" hidden>
+      <p>Out of date. <span id="staleText"></span></p>
+      <button type="button" class="btn btn--sm" id="retryNow">Try again now</button>
+    </div>
+    {% endif %}
   </div>
-  <div class="daychips" id="dayChips" role="group" aria-label="Filter by day" hidden></div>
 
-  <div class="banner" id="staleBanner" hidden>
-    <p><strong>Out of date.</strong> <span id="staleText"></span></p>
-    <button type="button" class="btn btn--sm" id="retryNow">Try again now</button>
-  </div>
-
-  <section class="airborne surface" id="airborne" aria-labelledby="airborneTitle" hidden>
-    <h2 id="airborneTitle">In the air now</h2>
-    <ul class="airborne__list" id="airborneList"></ul>
-  </section>
-
+  {% if not gated %}
   <div id="boardPanel" aria-busy="true">
-    <h2 class="sr-only">Trips</h2>
-    <div class="board" id="board">
-      <div class="skeleton" aria-hidden="true">
-        <div class="wptk-section skel-card"><div class="skel-line skel-line--w1"></div><div class="skel-line skel-line--w2"></div><div class="skel-line skel-line--w3"></div></div>
-        <div class="wptk-section skel-card" data-accent="1"><div class="skel-line skel-line--w1"></div><div class="skel-line skel-line--w2"></div><div class="skel-line skel-line--w3"></div></div>
-        <div class="wptk-section skel-card" data-accent="2"><div class="skel-line skel-line--w1"></div><div class="skel-line skel-line--w2"></div><div class="skel-line skel-line--w3"></div></div>
+    <section class="next" id="next" aria-labelledby="nextTitle" hidden></section>
+    <div class="wrap">
+      <div class="filters" id="filters" hidden>
+        <div class="filters__people" id="people" role="group" aria-label="Show trips by"></div>
+        <button type="button" class="chip" id="clearFilter" hidden>Clear</button>
+        <p class="filters__status" id="filterStatus" role="status"></p>
+        <div class="seg seg--time" id="timeMode" role="group" aria-label="Show times in">
+          <button type="button" class="chip" data-mode="mine" aria-pressed="true">My time</button>
+          <button type="button" class="chip" data-mode="airport" aria-pressed="false">Airport time</button>
+          <button type="button" class="chip" data-mode="utc" aria-pressed="false">UTC</button>
+        </div>
       </div>
+      <h2 class="sr-only">Calendar</h2>
+      <div class="calendar" id="calendar" hidden></div>
+      <h2 class="sr-only">Trips</h2>
+      <div id="board">
+        <div class="skeleton" aria-hidden="true"></div>
+        <div class="skeleton" aria-hidden="true"></div>
+      </div>
+      <p class="stamp" id="stamp"></p>
     </div>
-    <p class="meta__stamp" id="stamp"></p>
   </div>
 
-  <section class="mappanel surface" id="mapPanel" aria-label="Map of flights" hidden>
+  <section class="wrap" id="mapPanel" aria-label="Map of flights" hidden>
     <div id="map"></div>
   </section>
   {% endif %}
-
 </main>
 
 <div class="sr-only" id="liveMsg" role="status" aria-live="polite"></div>

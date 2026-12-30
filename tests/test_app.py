@@ -455,7 +455,7 @@ def test_find_airport_iata_lookup_is_deterministic():
 def test_page_and_its_files_change_address_together(client, monkeypatch, tmp_path):
     page = client.get("/").text
     links = re.findall(r'(?:href|src)="(static/[^"]+)"', page)
-    assert len(links) >= 8
+    assert len(links) >= 6
     for link in links:
         assert link.startswith(main_mod.ASSETS + "/"), (
             link

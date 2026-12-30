@@ -91,6 +91,7 @@ def make_page(browser, base_url, harness):
         reduced=False,
         mobile=False,
         bypass_csp=False,
+        timezone=None,
     ):
         ctx = browser.new_context(
             viewport={"width": width, "height": height},
@@ -99,6 +100,7 @@ def make_page(browser, base_url, harness):
             has_touch=mobile,
             is_mobile=mobile,
             bypass_csp=bypass_csp,
+            timezone_id=timezone,
         )
         contexts.append(ctx)
         if theme in ("dark", "light"):

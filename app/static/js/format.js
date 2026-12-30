@@ -111,11 +111,11 @@ function dayNumber(dateStr) {
 
 const DAY_FMT = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
-/** "Today", "Tomorrow", "Yesterday" or "Sat Oct 10" (with the year when it is not this one). */
+/** "Today", "Tomorrow", "Yesterday" or "Sat Oct 10" (with the year when it is most of a year away). */
 export function dayLabel(dateStr, todayStr) {
   if (!dateStr) return "";
+  const diff = todayStr ? dayNumber(dateStr) - dayNumber(todayStr) : 0;
   if (todayStr) {
-    const diff = dayNumber(dateStr) - dayNumber(todayStr);
     if (diff === 0) return "Today";
     if (diff === 1) return "Tomorrow";
     if (diff === -1) return "Yesterday";
@@ -124,7 +124,7 @@ export function dayLabel(dateStr, todayStr) {
   const parts = DAY_FMT.formatToParts(new Date(Date.UTC(y, m - 1, d)));
   const get = (t) => (parts.find((p) => p.type === t) || {}).value || "";
   let out = `${get("weekday")} ${get("month")} ${get("day")}`;
-  if (todayStr && dateStr.slice(0, 4) !== todayStr.slice(0, 4)) out += ` ${y}`;
+  if (Math.abs(diff) > 300) out += ` ${y}`;
   return out;
 }
 

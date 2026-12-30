@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""WCAG contrast check for the colour pairs the shell defines, in both themes.
+"""WCAG contrast check for the color pairs in app/static/css/theme.css, in both themes.
 
-Reads the real CSS custom properties from app/static/wptk/tokens.css and
-app/static/css/wptk-ext.css (no copies of the values live here), composites
-translucent fills over every ground the page can show, and takes the worst
-case. Text must reach 4.5:1; control borders, focus rings and status markers
-must reach 3:1. Exits 1 if any pair falls short.
+Reads the real custom properties (no copies of the values live here), works out each
+person's tints the way the stylesheet does, and checks text at 4.5:1 and borders, markers
+and route lines at 3:1. Exits 1 if any pair falls short.
 
-    python tools/contrast_check.py            # table, exit code
-    python tools/contrast_check.py --markdown # table in markdown (for docs/DS_PROPOSAL.md)
+    python tools/contrast_check.py
 """
 
 from __future__ import annotations
@@ -17,184 +14,90 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-FILES = [ROOT / "app/static/wptk/tokens.css", ROOT / "app/static/css/wptk-ext.css"]
-TEXT_MIN, UI_MIN = 4.5, 3.0
-
-# Largest alpha of the three body gradient blobs (wptk.css): orchid, teal, cobalt.
-BLOBS = {
-    "dark": [("accent-1", 0.18), ("accent-2", 0.16), ("accent-0", 0.14)],
-    "light": [("accent-1", 0.12), ("accent-2", 0.10), ("accent-0", 0.10)],
-}
+CSS = Path(__file__).resolve().parents[1] / "app/static/css/theme.css"
+TEXT, UI = 4.5, 3.0
+PEOPLE = range(1, 7)
+STATUS = ("landed", "delayed", "cancelled", "unverified")
 
 
-# ---------- parsing ----------
-def parse_vars() -> dict[str, dict[str, str]]:
-    out: dict[str, dict[str, str]] = {"dark": {}, "light": {}}
-    for f in FILES:
-        css = re.sub(r"/\*.*?\*/", "", f.read_text(), flags=re.S)
-        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-            sel = sel.strip()
-            if not sel.startswith(":root"):
-                continue
-            targets = ["light"] if "light" in sel else (["dark", "light"] if sel == ":root" else ["dark"])
-            for name, val in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", body):
-                for t in targets:
-                    out[t][name[2:]] = val.strip()
-    return {k: resolve(v) for k, v in out.items()}
+def parse() -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+    """Custom properties per theme, and the thinner tints some people get in the dark theme."""
+    css = re.sub(r"/\*.*?\*/", "", CSS.read_text(encoding="utf-8"), flags=re.S)
+    themes: dict[str, dict[str, str]] = {"dark": {}, "light": {}}
+    thin: dict[str, dict[str, str]] = {}
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        props = dict(re.findall(r"--([\w-]+)\s*:\s*([^;]+);", body))
+        sel = sel.strip()
+        if sel == ":root":
+            themes["dark"].update(props)
+            themes["light"].update(props)
+        elif sel == ':root[data-theme="light"]':
+            themes["light"].update(props)
+        elif sel.startswith(":root:not(") and "mix" in props:
+            for n in re.findall(r"\.c-(\d)", sel):
+                thin[str(int(n) + 1)] = props
+    return themes, thin
 
 
-def resolve(vars_: dict[str, str]) -> dict[str, str]:
-    """Expand var(--x) references between custom properties."""
-    out = dict(vars_)
-    for _ in range(5):
-        for k, val in out.items():
-            m = re.fullmatch(r"var\(--([\w-]+)\)", val)
-            if m and m.group(1) in out:
-                out[k] = out[m.group(1)]
-    return out
+def rgb(value: str) -> tuple[float, ...]:
+    if value.startswith("#"):
+        return tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))
+    return tuple(float(x) for x in re.findall(r"[\d.]+", value))
 
 
-def color(s: str) -> tuple[float, float, float, float]:
-    s = s.strip()
-    if s.startswith("#"):
-        h = s[1:]
-        if len(h) == 3:
-            h = "".join(c * 2 for c in h)
-        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 1.0)
-    m = re.match(r"rgba?\(([^)]+)\)", s)
-    if m:
-        p = [x.strip() for x in m.group(1).split(",")]
-        return (float(p[0]), float(p[1]), float(p[2]), float(p[3]) if len(p) > 3 else 1.0)
-    raise ValueError(f"unsupported colour {s!r}")
+def mix(a, b, share: float):
+    return tuple(x * share + y * (1 - share) for x, y in zip(a, b, strict=True))
 
 
-def over(fg, bg):
-    a = fg[3]
-    return tuple(fg[i] * a + bg[i] * (1 - a) for i in range(3)) + (1.0,)
-
-
-def lum(c) -> float:
+def luminance(c) -> float:
     def f(v):
         v /= 255
-        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
 
     return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
 
 
 def ratio(a, b) -> float:
-    la, lb = lum(a), lum(b)
-    hi, lo = max(la, lb), min(la, lb)
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
     return (hi + 0.05) / (lo + 0.05)
 
 
-# ---------- grounds ----------
-def grounds(v: dict[str, str], theme: str) -> dict[str, list]:
-    c = lambda n: color(v[n])  # noqa: E731
-    page = [c("bg-0"), c("bg-1")]
-    for name, alpha in BLOBS[theme]:
-        b = c(name)
-        page.append(over((b[0], b[1], b[2], alpha), c("bg-0")))
-    surface = [over(c("surface"), g) for g in page]
-    surface2 = [over(c("surface-2"), g) for g in surface]  # chips, inputs, card-level fills on a panel
-    nav = [over(c("surface-3"), g) for g in page]
-    dialog = [c("bg-1")]
-    hit = [over(c("tint-hover"), g) for g in surface]  # highlighted leg row
-    active = [over(c("tint-active"), g) for g in surface2]  # active chip, pressed token
-    hover2 = [over(c("tint-hover"), g) for g in surface2]  # button hover
-    dangerhover = [over(c("tint-danger"), g) for g in surface2]
-    return {
-        "page": page,
-        "surface": surface,
-        "surface-2": surface2,
-        "nav": nav,
-        "dialog": dialog,
-        "hit row": hit,
-        "active chip": active,
-        "button hover": hover2,
-        "danger hover": dangerhover,
-    }
-
-
-def checks(v: dict[str, str], theme: str):
-    G = grounds(v, theme)
-    c = lambda n: color(v[n])  # noqa: E731
-    solid = lambda n: [c(n)]  # noqa: E731
-    T, U = TEXT_MIN, UI_MIN
-    rows = []  # (kind, label, fg list, ground list, min)
-
-    def add(kind, label, fg, ground, need):
-        rows.append((kind, label, fg, ground, need))
-
-    for g in ("page", "surface", "surface-2", "nav", "dialog", "hit row", "active chip", "button hover"):
-        add("text", f"text-0 on {g}", solid("text-0"), G[g], T)
-    for g in ("page", "surface", "surface-2", "dialog", "hit row", "button hover"):
-        add("text", f"text-1 on {g} (secondary text, dimmed rows, placeholders)", solid("text-1"), G[g], T)
-    add(
-        "text",
-        "on-accent on accent-0-strong (primary button)",
-        solid("on-accent"),
-        solid("accent-0-strong"),
-        T,
-    )
-    add("text", "on-accent on accent-0-strong-hover", solid("on-accent"), solid("accent-0-strong-hover"), T)
-    for g in ("page", "surface", "surface-2", "dialog", "danger hover"):
-        add("text", f"danger on {g} (error text, danger button)", solid("danger"), G[g], T)
-
-    # UI components: borders, rings, markers (3:1 against the ground they sit on)
-    for g in ("page", "surface", "dialog", "nav"):
-        add(
-            "ui", f"line-control on {g} (button, input, chip, toggle borders)", solid("line-control"), G[g], U
-        )
-    add("ui", "line-control vs input fill (surface-2 on surface)", solid("line-control"), G["surface-2"], U)
-    for g in ("page", "surface", "dialog", "surface-2", "nav", "hit row", "active chip"):
-        add("ui", f"focus-ring on {g} (focus ring, hover and active borders)", solid("focus-ring"), G[g], U)
-    add("ui", "danger on surface-2 (error border, danger button border)", solid("danger"), G["surface-2"], U)
-    # Informational: DS values used as-is. Not required by WCAG (container borders, DS hover text).
-    for g in ("page", "surface", "nav"):
-        add("info", f"DS line on {g} (card and nav borders, decorative)", solid("line"), G[g], U)
-    for g in ("page", "surface", "nav"):
-        add("info", f"DS accent-0-text on {g} (link hover)", solid("accent-0-text"), G[g], T)
-    for s in ("airborne", "ground", "scheduled", "landed", "delayed", "cancelled", "unverified"):
-        add("ui", f"st-{s} marker and border on chip fill (surface-2)", solid(f"st-{s}"), G["surface-2"], U)
-        add("ui", f"st-{s} border on surface", solid(f"st-{s}"), G["surface"], U)
-    add("ui", "st-ground banner edge on surface-2", solid("st-ground"), G["surface-2"], U)
-    return rows
-
-
-def worst(fg_list, ground_list):
-    best = None
-    for f in fg_list:
-        for g in ground_list:
-            r = ratio(over(f, g) if f[3] < 1 else f, g)
-            best = r if best is None else min(best, r)
-    return best
+def pairs(v: dict[str, str], thin: dict[str, dict[str, str]]):
+    c = {k: rgb(x) for k, x in v.items() if x.startswith("#")}
+    alpha = rgb(v["hover"])
+    grounds = {"page": c["page"], "card": c["card"]}
+    grounds["hovered card"] = mix(alpha[:3], c["card"], alpha[3])
+    for name, g in grounds.items():
+        yield f"text-0 on {name}", c["text-0"], g, TEXT
+        yield f"line-control on {name}", c["line-control"], g, UI
+    for name in ("page", "card"):
+        yield f"text-1 on {name}", c["text-1"], grounds[name], TEXT
+    yield "danger text on card", c["danger"], c["card"], TEXT
+    yield "page on text-0 (primary button, picked chip, note)", c["page"], c["text-0"], TEXT
+    for s in STATUS:
+        yield f"st-{s} marker on card", c[f"st-{s}"], c["card"], UI
+    for n in PEOPLE:
+        t, share = c[f"p{n}"], thin.get(str(n), v)
+        part = {k: float(share[k].rstrip("%")) / 100 for k in ("mix", "mix2")}
+        ground, strip = mix(t, c["card"], part["mix"]), mix(t, c["card"], part["mix2"])
+        yield f"p{n}-on on p{n} (name, banner, flight day)", c[f"p{n}-on"], t, TEXT
+        yield f"text-0 on p{n} trip ground", c["text-0"], ground, TEXT
+        yield f"text-0 on p{n} date strip", c["text-0"], strip, TEXT
+        yield f"p{n} line on card", t, c["card"], UI
+        for s in STATUS:
+            yield f"st-{s} marker on p{n} ground (filtered out)", c[f"st-{s}"], ground, UI
 
 
 def main() -> int:
-    md = "--markdown" in sys.argv
-    vars_ = parse_vars()
+    themes, thin = parse()
     failed = 0
-    if md:
-        print("| Theme | Kind | Pair | Worst ratio | Needs |\n|---|---|---|---|---|")
-    for theme in ("dark", "light"):
-        for kind, label, fg, ground, need in checks(vars_[theme], theme):
-            r = worst(fg, ground)
-            ok = r >= need
-            failed += 0 if (ok or kind == "info") else 1
-            name = "Midnight" if theme == "dark" else "Daylight"
-            if md:
-                print(f"| {name} | {kind} | {label} | {r:.2f}:1 | {need}:1 |")
-            else:
-                print(
-                    f"{'ok  ' if ok else ('note' if kind == 'info' else 'FAIL')} {name:8} {kind:4} {r:6.2f}:1 (needs {need})  {label}"
-                )
-    if failed:
-        print(f"\n{failed} pair(s) below the floor", file=sys.stderr)
-        return 1
-    if not md:
-        print("\nall pairs pass")
-    return 0
+    for theme, v in themes.items():
+        for label, a, b, need in pairs(v, thin if theme == "dark" else {}):
+            r = ratio(a, b)
+            failed += r < need
+            print(f"{'ok  ' if r >= need else 'FAIL'} {theme:5} {r:6.2f}:1 (needs {need})  {label}")
+    print(f"\n{failed} pair(s) below the floor" if failed else "\nall pairs pass")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
