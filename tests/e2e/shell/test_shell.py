@@ -200,6 +200,40 @@ def test_switching_clocks_drops_a_picked_day(make_page, base_url):
     assert page.locator(".trip:visible").count() == 2
 
 
+def test_picking_a_day_from_a_person_keeps_the_keyboard_there(make_page, base_url):
+    page, _ = make_page()
+    load(page, base_url + "/")
+    page.get_by_role("group", name="Show trips by").get_by_role("button", name="Alex").click()
+    day = page.locator("#calendar button").first
+    key = day.get_attribute("data-key")
+    day.focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.dataset.key") == key
+
+
+def test_retries_do_not_steal_focus(make_page, base_url, harness):
+    harness(fail=True)
+    page, _ = make_page(clock=True)
+    page.goto(base_url + "/")
+    page.get_by_role("button", name="Try again").focus()
+    for ms in (5500, 10500):  # two automatic retries
+        page.clock.run_for(ms)
+        page.wait_for_timeout(300)
+    assert len(harness.log()) >= 3
+    assert page.evaluate("document.activeElement.textContent") == "Try again"
+
+
+def test_nothing_jumps_when_the_board_arrives(make_page, base_url):
+    page, _ = make_page()
+    page.add_init_script(
+        "window.__shift = 0; new PerformanceObserver(l => { for (const e of l.getEntries())"
+        " window.__shift += e.value; }).observe({type: 'layout-shift', buffered: true});"
+    )
+    load(page, base_url + "/")
+    page.wait_for_timeout(500)
+    assert page.evaluate("window.__shift") < 0.05
+
+
 def test_layover_and_impossible_connection(make_page, base_url, harness):
     page, _ = make_page()
     load(page, base_url + "/")
@@ -348,6 +382,20 @@ def test_map_view_shares_the_filters(make_page, base_url, wait_until):
     page.get_by_role("button", name="Map").click()
     wait_until(page, f"{last}.hits === null")
     assert errors == []
+
+
+def test_flying_somewhere_with_the_tab_open_updates_my_time(make_page, base_url):
+    page, _ = make_page(clock=True)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+    load(page, base_url + "/")
+    assert "Eastern" in page.locator('[data-mode="mine"]').inner_text()
+    before = page.locator(".leg__time").first.inner_text()
+    cdp.send("Emulation.setTimezoneOverride", {"timezoneId": ""})
+    cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "America/Los_Angeles"})
+    page.clock.run_for(31000)
+    assert "Pacific" in page.locator('[data-mode="mine"]').inner_text()
+    assert page.locator(".leg__time").first.inner_text() != before
 
 
 def test_theme_persists_and_first_visit_honours_system(make_page, base_url):

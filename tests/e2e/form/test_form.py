@@ -193,7 +193,7 @@ def test_leaving_before_landing_warns_but_still_saves(page, api):
     tomorrow = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 86400))
     f(r2, "date").fill(tomorrow)
     expect(r2.locator(".tf-card--ok")).to_be_visible()
-    expect(note).to_be_hidden()
+    expect(note).to_have_count(0)
     f(r2, "date").fill(TODAY)
     expect(note).to_be_visible()
     save(page)
@@ -319,7 +319,7 @@ def test_preview_ok_card(page, api, shot):
     r = row(page)
     type_flight(r, "dl1200")
     card = r.locator(".tf-card--ok")
-    expect(card).to_contain_text("JAX to DEN, 12:15 PM to 4:05 PM, Boeing 737-800")
+    expect(card).to_contain_text("JAX to DEN, 12:15 PM to 4:05 PM your time, Boeing 737-800")
     expect(card.locator(".status")).to_have_text("Verified")
     assert r.locator(".tf-result").get_attribute("role") == "status"
     log = stats(api)["preview_log"][-1]["rows"][0]
@@ -404,6 +404,73 @@ def test_ambiguous_pick_sets_hints_and_repreviews(page, api, shot):
     assert f(r, "from").input_value() == "KATL" and f(r, "to").input_value() == "KDEN"
     last = stats(api)["preview_log"][-1]["rows"][0]
     assert last["from"] == "KATL" and last["to"] == "KDEN"
+
+
+def test_ambiguous_flight_saved_before_the_check_still_offers_the_choice(page, api):
+    open_new(page)
+    set_name(page)
+    r = row(page)
+    f(r, "flight_no").fill("AA100")
+    f(r, "flight_no").press("Enter")  # no time for the live check
+    expect(r.locator(".tf-cands").get_by_role("radio")).to_have_count(2)
+    expect(f(r, "from")).to_be_visible()
+    r.get_by_role("radio", name="ATL to DEN").click()
+    expect(r.locator(".tf-card--ok")).to_contain_text("ATL to DEN")
+    save(page)
+    expect(page.locator(".tf-saved")).to_be_visible()
+
+
+def test_ambiguous_flight_saved_after_a_refused_check_still_offers_the_choice(page, api):
+    page.route("**/api/legs/preview", lambda r: r.fulfill(status=429, json={"detail": "Slow down"}))
+    open_new(page)
+    set_name(page)
+    r = row(page)
+    type_flight(r, "AA100")
+    expect(r).to_contain_text("Too many lookups")
+    page.unroute("**/api/legs/preview")
+    save(page)
+    expect(r.locator(".tf-cands").get_by_role("radio")).to_have_count(2)
+
+
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "tap"])
+def test_the_press_that_leaves_a_field_is_not_lost(browser, server, api, make_page, touch):
+    """The lookup result appears when the field is left and pushes the buttons down."""
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=touch, is_mobile=touch)
+    page = make_page(context=ctx)
+    open_new(page)
+    type_flight(row(page), "DL1200")
+    add = page.locator(".tf-add[data-dir=out]")
+    if touch:
+        add.tap()
+    else:
+        box = add.bounding_box()
+        page.mouse.move(box["x"] + 20, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(150)
+        page.mouse.up()
+    expect(page.locator(".tf-dir[data-dir=out] .tf-row")).to_have_count(2)
+    expect(row(page).locator(".tf-card--ok")).to_be_visible()  # and the lookup still ran
+
+
+def test_tab_follows_the_order_on_screen(page):
+    open_new(page)
+    r = row(page)
+    r.get_by_role("button", name="Airports").click()
+    seen = []
+    for _ in range(3):
+        page.keyboard.press("Tab")
+        seen.append(page.evaluate("document.activeElement.dataset.field"))
+    assert seen == ["from", "to", "date"]
+
+
+def test_an_empty_row_does_not_hide_the_date_note(page):
+    open_new(page)
+    type_flight(row(page), "DL1200")
+    page.click(".tf-add[data-dir=out]")  # left empty: it will not be saved
+    page.click(".tf-ret-toggle")
+    back = row(page, 0, "ret")
+    type_flight(back, "DL1300")
+    expect(back.locator(".alertbar")).to_contain_text("before DL1200 lands there")
 
 
 def test_ambiguous_blocks_submit(page, api):
@@ -683,6 +750,13 @@ def test_edit_of_missing_trip_says_so(page, api):
     expect(notice).to_contain_text("no longer on the board")
     page.keyboard.press("Escape")
     assert seeded["trip_id"] == 1
+
+
+def test_remove_question_is_a_small_box_on_a_phone(make_page, api):
+    page = make_page(390, 844)
+    seed_mixed(page, api)
+    page.click("[data-remove]")
+    assert page.locator("dialog[open]").bounding_box()["height"] < 420
 
 
 def test_remove_flow(page, api, shot):

@@ -1,6 +1,6 @@
 """The whole product, unmocked except the outside world: real uvicorn serving the
 real app (real CSP header, real static modules, real resolver, real SQLite) in a real
-browser. Only AeroDataBox (httpx.MockTransport) and map tiles (route stub) are faked.
+browser. Only AeroDataBox (httpx.MockTransport) is faked.
 
 This is the test that proves the independently built pieces fit together."""
 

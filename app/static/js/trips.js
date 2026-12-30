@@ -6,7 +6,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const dayNo = (iso) => Math.round(Date.parse(iso + "T00:00:00Z") / DAY);
 const isoOf = (n) => new Date(n * DAY).toISOString().slice(0, 10);
 
-export const isAirborne = (leg) => leg.live_state === "airborne" || leg.flight_status === "airborne";
+export const isAirborne = (leg) => leg.live_state === "airborne";
 export const depMs = (leg) => parseUtc(leg.dep_utc_est || leg.dep_utc);
 export const arrMs = (leg) => parseUtc(leg.arr_utc_est || leg.arr_utc);
 /** City, without the suburb some airports carry: "Sydney (Mascot)" reads as "Sydney". */
@@ -83,14 +83,25 @@ export function spanText(first, last) {
   return `${start} to ${m1 === m2 ? d2 : `${MONTHS[m2 - 1]} ${d2}`}`;
 }
 
-/** Everyone in the air (soonest to land first), or else the one flight that leaves next. */
+/**
+ * The flights for the banner: {state, flights}. "air" is everyone in the air, soonest to land
+ * first. "due" is a flight that should have left and not landed, with no live word on it: live
+ * tracking takes a while to see a plane, and never sees some. Otherwise "next" is the flight
+ * that leaves next, once per person on it; one without a time counts from the start of its day
+ * until the flight after it leaves.
+ */
 export function nextUp(trips, now) {
-  const all = trips.flatMap((trip) => trip.legs.map((l) => ({ ...l, trip })));
+  const all = trips.flatMap((trip) => trip.dirs.flatMap((d) => d.legs.map((l, i) => ({ ...l, trip, after: d.legs[i + 1] }))));
   const air = all.filter((l) => isAirborne(l.leg)).sort((a, b) => (arrMs(a.leg) ?? Infinity) - (arrMs(b.leg) ?? Infinity));
-  if (air.length) return { airborne: true, flights: air };
-  const next = all.filter((l) => l.leg.flight_status !== "cancelled" && (depMs(l.leg) ?? 0) > now)
-    .sort((a, b) => depMs(a.leg) - depMs(b.leg));
-  return { airborne: false, flights: next.slice(0, 1) };
+  if (air.length) return { state: "air", flights: air };
+  const open = all.filter((l) => l.leg.flight_status !== "cancelled" && l.leg.flight_status !== "landed");
+  const due = open.filter((l) => depMs(l.leg) <= now && arrMs(l.leg) > now && depMs(l.leg) != null)
+    .sort((a, b) => arrMs(a.leg) - arrMs(b.leg));
+  if (due.length) return { state: "due", flights: due };
+  const from = (l) => depMs(l.leg) ?? (l.day ? dayNo(l.day) * DAY : NaN);
+  const until = (l) => depMs(l.leg) ?? (l.after && depMs(l.after.leg)) ?? from(l) + DAY;
+  const next = open.filter((l) => until(l) > now).sort((a, b) => from(a) - from(b));
+  return { state: "next", flights: next.filter((l) => from(l) === from(next[0])) };
 }
 
 /**

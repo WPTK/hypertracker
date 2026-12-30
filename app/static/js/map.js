@@ -1,10 +1,11 @@
 /* Route map: every trip on one drawn world, in its person's color. No tiles, no library, no
  * outside requests.
  *
- *   createMap(containerEl, { onSelectCode(code) }) -> { update(trips, opts), show(), hide(), destroy() }
+ *   createMap(containerEl, { onSelectCode(code) }) -> { update(trips, opts), tick(now), show(), hide(), destroy() }
  *
- * trips is buildTrips() output. opts = { now, tok, hits }: tok is the picked airport code and
- * hits a Set of flight keys to stand out (null when nothing is filtered). The map frames
+ * trips is buildTrips() output. opts = { now, tok, hits, filter }: tok is the picked airport
+ * code, hits a Set of flight keys to stand out (null when nothing is filtered) and filter a
+ * string that changes when the filter does. tick() only moves the countdowns. The map frames
  * whatever stands out, or else every route. Longitudes are unwrapped, so a Pacific crossing is
  * one line and the world is cut where nobody is flying.
  */
@@ -75,9 +76,10 @@ const located = (l) => [l.from_lat, l.from_lon, l.to_lat, l.to_lon].every(Number
 const overlap = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
 
 export function createMap(containerEl, { onSelectCode = () => {} } = {}) {
-  let trips = [], opts = { now: Date.now(), tok: null, hits: null };
+  let trips = [], opts = { now: Date.now(), tok: null, hits: null, filter: "" };
+  let whens = [];         // [{trip, el}]: the countdown under each name
   let picked = null;      // trip id picked under the map
-  let routes = [];        // [{key, leg, trip, path}]
+  let routes = [];        // [{key, leg, trip, gc, path}]: gc as computed, path as laid out for this frame
   let shown = false;
 
   containerEl.className = "map";
@@ -109,9 +111,20 @@ export function createMap(containerEl, { onSelectCode = () => {} } = {}) {
     pins.replaceChildren();
     if (!W) return;
 
-    /* frame */
+    /* Lay the routes that stand out side by side, then bring each of the others round to them. */
     const front = routes.filter(standsOut);
-    const pts = (front.length ? front : routes).flatMap((r) => r.path.map(([lat, lon]) => [lon, millerY(lat)]));
+    const lead = front.length ? front : routes;
+    const laid = lead.length ? unwrap(lead.map((r) => r.gc)) : [];
+    const lons = laid.flat().map((p) => p[1]);
+    const middle = lons.length ? (Math.min(...lons) + Math.max(...lons)) / 2 : 0;
+    for (const r of routes) {
+      const i = lead.indexOf(r);
+      const turn = 360 * Math.round((middle - (r.gc[0][1] + r.gc[r.gc.length - 1][1]) / 2) / 360);
+      r.path = i >= 0 ? laid[i] : r.gc.map(([lat, lon]) => [lat, lon + turn]);
+    }
+
+    /* frame */
+    const pts = lead.flatMap((r) => r.path.map(([lat, lon]) => [lon, millerY(lat)]));
     if (!pts.length) pts.push([-60, millerY(-35)], [60, millerY(60)]);
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const box = { l: Math.min(...xs), r: Math.max(...xs), t: Math.min(...ys), b: Math.max(...ys) };
@@ -123,7 +136,9 @@ export function createMap(containerEl, { onSelectCode = () => {} } = {}) {
     const w = W / scale, h = H / scale;
     const x0 = (box.l + box.r - w) / 2;
     let y0 = (box.t + box.b - h) / 2;
-    y0 = h >= BOTTOM - TOP ? (TOP + BOTTOM - h) / 2 : Math.min(BOTTOM - h, Math.max(TOP, y0));
+    /* Stay within the drawn land, unless a route itself goes past it. */
+    const top = Math.min(TOP, box.t - pad / scale), bottom = Math.max(BOTTOM, box.b + pad / scale);
+    y0 = h >= bottom - top ? (top + bottom - h) / 2 : Math.min(bottom - h, Math.max(top, y0));
     drawing.setAttribute("viewBox", `${x0} ${y0} ${w} ${h}`);
     const px = (lat, lon) => [(lon - x0) * scale, (millerY(lat) - y0) * scale];
 
@@ -206,18 +221,27 @@ export function createMap(containerEl, { onSelectCode = () => {} } = {}) {
       }
       taken.push(best.rect);
       label.style.left = `${best.rect.l - s.x}px`; label.style.top = `${best.rect.t - s.y}px`;
-      if (s.code === focusCode) b.focus({ preventScroll: true });
+      if (s.code === focusCode && b.tabIndex >= 0) b.focus({ preventScroll: true });
+    }
+  }
+
+  function tick(now) {
+    for (const { trip: t, el } of whens) {
+      const text = [spanText(t.first, t.last), whenText(t, now)].filter(Boolean).join(", ");
+      if (el.textContent !== text) el.textContent = text;
     }
   }
 
   function drawKey() {
+    whens = [];
     keyEl.replaceChildren(...trips.map((t) => {
       const b = make("button", `map__trip c-${t.color}`);
       b.type = "button";
       b.dataset.trip = t.id;
       b.setAttribute("aria-pressed", String(picked === t.id));
-      const when = whenText(t, opts.now);
-      b.append(make("b", null, t.name), make("span", null, routeText(t)), make("span", null, [spanText(t.first, t.last), when].filter(Boolean).join(", ")));
+      const when = make("span");
+      whens.push({ trip: t, el: when });
+      b.append(make("b", null, t.name), make("span", null, routeText(t)), when);
       b.addEventListener("click", () => {
         picked = picked === t.id ? null : t.id;
         for (const other of keyEl.children) other.setAttribute("aria-pressed", String(Number(other.dataset.trip) === picked));
@@ -225,29 +249,29 @@ export function createMap(containerEl, { onSelectCode = () => {} } = {}) {
       });
       return b;
     }));
+    tick(opts.now);
   }
 
-  const resized = new ResizeObserver(() => draw());
+  const resized = new ResizeObserver(() => requestAnimationFrame(draw)); // draw() may change the height it observes
   resized.observe(stage);
 
   return {
     update(nextTrips, nextOpts) {
       const focused = document.activeElement && keyEl.contains(document.activeElement) ? document.activeElement.dataset.trip : null;
+      if (nextOpts.filter !== opts.filter || !nextTrips.some((t) => t.id === picked)) picked = null;
       trips = nextTrips;
       opts = nextOpts;
-      if (opts.hits || !trips.some((t) => t.id === picked)) picked = null;
       const legs = trips.flatMap((trip) => trip.dirs.flatMap((d) => d.legs.map((l) => ({ key: l.key, leg: l.leg, trip, dir: d.dir }))));
-      const drawn = legs.filter((r) => located(r.leg))
-        .map((r) => ({ ...r, path: gcPath(r.leg.from_lat, r.leg.from_lon, r.leg.to_lat, r.leg.to_lon) }))
-        .filter((r) => r.path.length);
-      const paths = drawn.length ? unwrap(drawn.map((r) => r.path)) : [];
-      routes = drawn.map((r, i) => ({ ...r, path: paths[i] }));
+      routes = legs.filter((r) => located(r.leg))
+        .map((r) => ({ ...r, gc: gcPath(r.leg.from_lat, r.leg.from_lon, r.leg.to_lat, r.leg.to_lon) }))
+        .filter((r) => r.gc.length);
       list.replaceChildren(...legs.filter(({ leg }) => leg.from && leg.to).map(({ leg, trip }) => make("li", null,
         `${trip.name}, ${[leg.flight_no, displayCode(leg.from_iata, leg.from)].filter(Boolean).join(" ")} to ${displayCode(leg.to_iata, leg.to)}${isAirborne(leg) ? ", in the air" : ""}`)));
       drawKey();
       if (focused) { const again = [...keyEl.children].find((b) => b.dataset.trip === focused); if (again) again.focus({ preventScroll: true }); }
       draw();
     },
+    tick,
     show() { shown = true; containerEl.hidden = false; draw(); },
     hide() { shown = false; containerEl.hidden = true; },
     destroy() { shown = false; resized.disconnect(); containerEl.replaceChildren(); containerEl.className = ""; },

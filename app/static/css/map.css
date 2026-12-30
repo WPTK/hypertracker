@@ -10,10 +10,10 @@
 
 /* The button is a 28px square on the airport; the dot and the code are placed from its middle. */
 .map__pin { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; padding: 0; border: 0; background: none; color: var(--text-0); cursor: pointer; }
-.map__dot { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border: 3px solid var(--text-0); border-radius: 50%; background: var(--card); }
+/* Dots sit above every label, so a crowded map never hides an airport or steals its tap. */
+.map__dot { position: absolute; z-index: 1; left: 8px; top: 8px; width: 12px; height: 12px; border: 3px solid var(--text-0); border-radius: 50%; background: var(--card); }
 .map__code { position: absolute; margin: 14px 0 0 14px; padding: 0 3px; background: var(--card); font-size: 16px; font-weight: 700; line-height: 20px; }
 .map__pin.is-off .map__code { font-weight: 400; }
-.map__pin:hover .map__code { text-decoration: underline; }
 .map__pin[aria-pressed="true"] .map__code { background: var(--text-0); color: var(--page); }
 .map__pin:focus-visible { outline: none; }
 .map__pin:focus-visible .map__code { outline: 3px solid var(--text-0); outline-offset: 1px; }
@@ -25,6 +25,11 @@
 .map__trip b { width: 100%; margin-bottom: 10px; padding: 8px 16px; background: var(--t); color: var(--on); font-size: 26px; line-height: 1.15; letter-spacing: -0.03em; overflow-wrap: anywhere; }
 .map__trip span { width: 100%; padding: 0 16px; overflow-wrap: anywhere; }
 .map__trip b + span { font-weight: 600; }
-.map__trip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .map__trip[aria-pressed="true"] { outline: 4px solid var(--text-0); }
 @media (max-width: 760px) { .map__stage { height: 420px; } }
+
+/* Only where something can hover: on a phone the last thing tapped would stay lit. */
+@media (hover: hover) {
+  .map__pin:hover .map__code { text-decoration: underline; }
+  .map__trip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+}

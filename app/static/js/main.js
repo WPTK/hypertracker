@@ -72,7 +72,13 @@ syncThemeUi();
 
 /* ---------- which clock: the viewer's own, each airport's, or UTC ---------- */
 let deviceTz = "UTC";
-try { deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (_) { /* keep UTC */ }
+/** Pick up the viewer's zone, which changes when they fly somewhere with the tab open. */
+function readZone() {
+  const was = deviceTz;
+  try { deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (_) { /* keep the last one */ }
+  return deviceTz !== was;
+}
+readZone();
 const MODE_KEY = "ht-time";
 const MODES = ["mine", "airport", "utc"];
 let mode = "mine";
@@ -169,9 +175,9 @@ async function start() {
     } catch (_) { tripForm = null; }
   }
   load();
-  /* Fetch the map now, not when it is first opened: a tab left open across a release would
-     ask for a file that is no longer there. */
-  import("./map.js").catch(() => { /* ensureMap() reports it if the map is opened */ });
+  /* Fetch the map before it is opened, once the board has had the network to itself: a tab
+     left open across a release would ask for a file that is no longer there. */
+  setTimeout(() => import("./map.js").catch(() => { /* ensureMap() reports it */ }), 5000);
   setInterval(refreshTimes, 30000);
 }
 
@@ -283,8 +289,8 @@ function renderStamp() {
 }
 
 function renderLoadError() {
-  const panel = $("boardPanel");
-  if (panel) panel.setAttribute("aria-busy", "false");
+  reveal();
+  if (boardEl.querySelector("[data-action=retry]")) return; // already said so; keep the focus where it is
   boardEl.replaceChildren(
     h("div", { class: "empty", role: "alert" },
       h("h2", { text: "Could not load the board" }),
@@ -309,6 +315,13 @@ function findByKey(key) {
   return null;
 }
 
+/* The first answer is in, good or bad: swap the placeholder for the page. */
+function reveal() {
+  $("loading").hidden = true;
+  $("content").hidden = false;
+  $("boardPanel").setAttribute("aria-busy", "false");
+}
+
 function renderBoard(force) {
   if (!state.data) return;
   const trips = buildTrips(state.data.trips, nowMs(), mode, deviceTz);
@@ -316,8 +329,7 @@ function renderBoard(force) {
   const sig = JSON.stringify([
     state.data.trips, state.data.me, isAdmin(), trips.map((t) => [t.id, canManage(t.owner, t.id)]), today,
   ]);
-  const panel = $("boardPanel");
-  if (panel) panel.setAttribute("aria-busy", "false");
+  reveal();
   if (!force && sig === lastSig) { refreshTimes(); return; }
   lastSig = sig;
   lastToday = today;
@@ -342,7 +354,7 @@ function renderBoard(force) {
 
 function emptyState() {
   return h("div", { class: "empty" },
-    h("h2", { text: "Nobody is flying right now" }),
+    h("h2", { text: "No trips on the board" }),
     h("button", { type: "button", class: "btn btn--primary", "data-action": "add", "data-key": "add-empty", text: "Add a trip" }));
 }
 
@@ -356,7 +368,10 @@ function updateTrack(rec, leg, now) {
   const dep = depMs(leg), arr = arrMs(leg);
   const flying = isAirborne(leg) && dep != null && arr != null;
   const total = parseUtc(leg.arr_utc) - parseUtc(leg.dep_utc);
-  setText(rec.label, flying ? (arr > now ? `${duration(arr - now)} left` : "Due now") : leg.arr_utc && leg.dep_utc && total > 0 ? duration(total) : "");
+  const down = !flying && arr != null && now >= arr && leg.flight_status !== "cancelled";
+  setText(rec.label, flying ? (arr > now ? `${duration(arr - now)} left` : "Due now")
+    : down ? relativeText(leg, now)
+      : leg.arr_utc && leg.dep_utc && total > 0 ? duration(total) : "");
   rec.done.hidden = !flying;
   if (flying) rec.done.style.width = `${Math.round(100 * Math.min(1, Math.max(0, (now - dep) / (arr - dep))))}%`;
 }
@@ -377,8 +392,8 @@ let nextRec = null;
 function renderNext(force) {
   const sec = $("next");
   const now = nowMs();
-  const { airborne, flights } = nextUp(view, now);
-  const key = airborne + flights.map((f) => f.key).join();
+  const { state: when, flights } = nextUp(view, now);
+  const key = when + (flights[0] && flights[0].leg.live_state) + flights.map((f) => f.key).join();
   if (force || key !== nextKey) {
     nextKey = key;
     sec.hidden = !flights.length || state.view === "map";
@@ -392,24 +407,27 @@ function renderNext(force) {
       revised && revised.date !== clock.date ? h("span", { text: dayLabel(revised.date, null) }) : null,
       h("span", { text: placeOf(leg, side) }));
     const codeOf = (side) => h("span", { class: "next__code", text: displayCode(leg[`${side}_iata`], leg[side]) || "?" });
-    const mid = h("p", { class: "next__end next__mid" }, h("span", { text: dayLabel(f.day, todayOn((parseStamp(leg.dep_local) || {}).offMin)) }));
+    const dayEl = h("span");
+    const mid = h("p", { class: "next__end next__mid" }, dayEl);
     const link = identLink(leg, "next");
     const model = leg.ac_model || leg.ac_type;
     if (link) mid.append(link, model ? `, ${model}` : "");
     const rest = more.map((m) => ({ m, el: h("li") }));
     sec.className = `next c-${trip.color}`;
     sec.replaceChildren(h("div", { class: "wrap next__in" },
-      h("div", null, h("h2", { class: "next__title", id: "nextTitle", text: airborne ? "In the air now" : "Next flight" }),
+      h("div", null, h("h2", { class: "next__title", id: "nextTitle", text: { air: "In the air now", due: leg.live_state === "on_ground" ? "On the ground" : "Should be in the air", next: "Next flight" }[when] }),
         h("p", { class: "next__who", text: trip.name }), rel),
       h("div", { class: "next__route" },
         codeOf("from"), line.el, codeOf("to"),
         end("from", f.dep, f.depNow, ""), mid, end("to", f.arr, f.arrNow, " next__to")),
       rest.length ? h("ul", { class: "next__more" }, rest.map((r) => r.el)) : null));
-    nextRec = { leg, rel, line, rest };
+    nextRec = { leg, rel, line, rest, day: f.day, dayEl, due: when === "due" };
   }
   if (!nextRec) return;
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  setText(nextRec.rel, cap(relativeText(nextRec.leg, now)));
+  setText(nextRec.rel, nextRec.due ? `Due to land in ${duration(arrMs(nextRec.leg) - now)}` : cap(relativeText(nextRec.leg, now)));
+  nextRec.rel.hidden = !nextRec.rel.textContent; // no times, no countdown
+  setText(nextRec.dayEl, legDay(nextRec.leg, nextRec.day));
   updateTrack(nextRec.line, nextRec.leg, now);
   if (isAirborne(nextRec.leg)) setText(nextRec.line.label, ""); // the countdown is already in big type
   for (const { m, el } of nextRec.rest) {
@@ -495,15 +513,19 @@ function legEl(l, trip) {
   return el;
 }
 
+/* "Today" goes by the clock in use: in airport time, by the clock where the flight leaves. */
+function legDay(leg, day) { return dayLabel(day, todayOn((parseStamp(leg.dep_local) || {}).offMin)); }
+
 /* Recompute time-dependent text without rebuilding the board. */
 function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 function refreshTimes() {
   if (!state.data) return;
+  if (readZone()) { syncModeUi(); renderBoard(true); return; }
   if (lastToday && todayOn(null) !== lastToday) { renderBoard(true); return; }
   const now = nowMs();
   for (const r of legRecs) {
     const { leg, day } = r.l;
-    setText(r.dayEl, dayLabel(day, todayOn((parseStamp(leg.dep_local) || {}).offMin)) || "Date not set");
+    setText(r.dayEl, legDay(leg, day) || "Date not set");
     updateTrack(r.line, leg, now);
     const st = legStatus(leg, now);
     const cls = `status status--${st.key}`;
@@ -511,6 +533,7 @@ function refreshTimes() {
     setText(r.statusEl, st.label);
   }
   renderNext(false);
+  if (map && state.view === "map") map.tick(now);
 }
 
 /* ---- people and calendar ---- */
@@ -531,7 +554,7 @@ function renderCalendar() {
     if (!d) return h("div", { class: "day day--blank" });
     const n = d.flyers.length
       ? h("button", { type: "button", class: "day__n", "data-date": d.iso, "data-key": `day:${d.iso}`, "aria-pressed": "false", "aria-label": `${dayLabel(d.iso, null)}, ${d.flyers.join(" and ")} flying`, text: d.n })
-      : h("span", { class: "day__n", text: d.n });
+      : h("span", { class: "day__n", "aria-hidden": "true", text: d.n }); // nothing to say about it
     return h("div", { class: `day${d.iso === today ? " day--today" : ""}` }, n,
       d.lanes.map((p) => h("span", { class: `lane c-${p.color}${p.state ? ` lane--${p.state}` : ""}`, "aria-hidden": "true", text: p.state === "fly" ? p.name : "" })));
   };
@@ -550,7 +573,7 @@ function legMatches(r, f) {
   if (f.date) return day === f.date;
   if (!f.tok) return true;
   const t = f.tok.toUpperCase();
-  return [leg.flight_no, leg.from, leg.from_iata, leg.to, leg.to_iata].some((v) => v && String(v).toUpperCase() === t);
+  return [leg.from, leg.from_iata, leg.to, leg.to_iata].some((v) => v && String(v).toUpperCase() === t);
 }
 
 /* Flights that match keep their card, others on the same trip step back, and trips with no
@@ -591,8 +614,11 @@ function applyFilter() {
 function setFilter(next) {
   const whoChanged = (next.who || null) !== state.filter.who;
   state.filter = { ...noFilter(), ...next };
+  const key = activeKey();
   if (whoChanged) renderCalendar();
   applyFilter();
+  const again = whoChanged && key && document.activeElement === document.body && findByKey(key);
+  if (again) again.focus({ preventScroll: true });
 }
 function toggleTok(code) {
   const cur = state.filter.tok;
@@ -605,7 +631,7 @@ function syncMap() {
   if (!map || state.view !== "map" || !state.data) return;
   const { tok, date, who } = state.filter;
   const hits = tok || date || who ? new Set(legRecs.filter((r) => legMatches(r, state.filter)).map((r) => r.l.key)) : null;
-  map.update(view, { now: nowMs(), tok, hits });
+  map.update(view, { now: nowMs(), tok, hits, filter: [tok, date, who].join("|") });
 }
 
 async function ensureMap() {

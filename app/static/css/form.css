@@ -10,7 +10,6 @@ html.has-dialog { overflow: hidden; }
 .tf-title { font-size: 24px; letter-spacing: -0.03em; }
 .tf-title:focus-visible { outline: 2px solid #ffffff; outline-offset: 4px; }
 .tf-close { min-width: 44px; min-height: 44px; margin-right: -10px; color: #ffffff; font-size: 24px; line-height: 1; }
-.tf-close:hover { border-color: #ffffff; background: transparent; }
 .tf-close:focus-visible { outline-color: #ffffff; outline-offset: -2px; }
 
 .tf-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 18px; align-content: start; padding: 20px; }
@@ -31,7 +30,7 @@ html.has-dialog { overflow: hidden; }
 .tf-row__tag { font-weight: 700; white-space: nowrap; }
 .tf-row__remove { min-width: 44px; min-height: 44px; margin: -4px -10px -4px auto; font-size: 22px; line-height: 1; }
 .tf-row__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.tf-row[data-kind="manual"] .tf-f--date { grid-column: 1 / -1; order: 1; }
+.tf-row[data-kind="manual"] .tf-f--date { grid-column: 1 / -1; }
 .tf-optional { font-weight: 400; color: var(--text-1); }
 :is(.tf-f--flight_no, .tf-f--from, .tf-f--to) .input { text-transform: uppercase; }
 :is(.tf-f--flight_no, .tf-f--from, .tf-f--to) .input::placeholder { text-transform: none; }
@@ -40,11 +39,11 @@ html.has-dialog { overflow: hidden; }
 .tf-seg { display: inline-flex; }
 .tf-seg__btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-control); background: var(--card); color: var(--text-0); font-size: 15px; font-weight: 600; cursor: pointer; }
 .tf-seg__btn + .tf-seg__btn { margin-left: -1px; }
-.tf-seg__btn:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .tf-seg__btn[aria-pressed="true"] { background: var(--text-0); background-image: none; color: var(--page); }
 
 /* What the schedule says about a row */
 .tf-result:empty, .tf-formstatus:empty, .tf-alert:empty, .tf-alert-extra:empty { display: none; }
+.tf-warn:empty { margin-top: -14px; }
 .tf-result { display: grid; gap: 8px; min-width: 0; }
 .tf-result > * { overflow-wrap: anywhere; }
 .tf-card { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 10px 14px; background: var(--card); }
@@ -59,14 +58,20 @@ html.has-dialog { overflow: hidden; }
 .tf-keep__title { font-weight: 600; }
 
 .tf-linkrow { display: flex; gap: 10px; }
-.tf-link { flex: 1 1 auto; min-width: 0; font-size: 14px; }
+.tf-link { flex: 1 1 auto; min-width: 0; }
 
 @media (max-width: 359px) { .tf-row__fields { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) {
   .tf-dialog { width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; }
-  .tf-dialog--small { width: calc(100vw - 2rem); height: auto; margin: auto; }
+  .tf-dialog--small { width: calc(100vw - 2rem); height: fit-content; margin: auto; }
   .tf-body { padding: 16px; }
   .tf-row { padding: 12px 12px 14px; }
   .tf-actions { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
   .tf-actions .tf-save { flex: 1 1 auto; }
+}
+
+/* Only where something can hover: on a phone the last thing tapped would stay lit. */
+@media (hover: hover) {
+  .tf-close:hover { border-color: #ffffff; background: transparent; }
+  .tf-seg__btn:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 }

@@ -81,13 +81,7 @@ def degrees_across(page):
 @pytest.mark.parametrize("theme", ["dark", "light"])
 def test_draws_every_airport_inside_the_frame(open_map, size, theme):
     page = open_map(size=size, theme=theme)
-    assert codes(page) == ["ATL", "DEN", "JAX", "LAX", "SYD"] or codes(page) == [
-        "KATL",
-        "KDEN",
-        "KJAX",
-        "KLAX",
-        "YSSY",
-    ]
+    assert codes(page) == ["ATL", "DEN", "JAX", "LAX", "SYD"]
     stage = boxes(page, ".map__stage")[0]
     for b in boxes(page, ".map__dot"):
         assert (
@@ -132,25 +126,25 @@ def test_frame_follows_what_stands_out(open_map):
 def test_filter_from_the_board(open_map):
     page = open_map()
     page.locator(".map__trip").first.click()
-    page.evaluate("H.update('SAMPLE', {tok: 'YSSY', hits: ['2-out-0']})")
+    page.evaluate("H.update('SAMPLE', {tok: 'SYD', hits: ['2-out-0']})")
     assert page.locator('.map__trip[aria-pressed="true"]').count() == 0  # the filter takes over
     assert page.locator(".map__route.is-on").get_attribute("data-key") == "2-out-0"
-    assert page.locator('.map__pin[data-code="YSSY"]').get_attribute("aria-pressed") == "true"
+    assert page.locator('.map__pin[data-code="SYD"]').get_attribute("aria-pressed") == "true"
 
 
 def test_airports_are_buttons(open_map):
     page = open_map()
-    pin = page.get_by_role("button", name="KDEN, Denver Intl, Denver")
+    pin = page.get_by_role("button", name="DEN, Denver Intl, Denver")
     pin.focus()
     page.keyboard.press("Enter")
     pin.locator(".map__code").click()
-    assert page.evaluate("H.calls") == ["KDEN", "KDEN"]
+    assert page.evaluate("H.calls") == ["DEN", "DEN"]
     # a refresh of the board must not lose the keyboard's place
     pin.focus()
     page.evaluate("H.update('SAMPLE')")
-    assert page.evaluate("document.activeElement.dataset.code") == "KDEN"
+    assert page.evaluate("document.activeElement.dataset.code") == "DEN"
     items = page.locator("ul li").all_inner_texts()
-    assert "Alex, DL1200 KJAX to KATL, in the air" in items
+    assert "Alex, DL1200 JAX to ATL, in the air" in items
 
 
 def test_pacific_crossing_is_one_line(open_map):
@@ -163,7 +157,7 @@ def test_pacific_crossing_is_one_line(open_map):
     assert len(page.evaluate("H.gcPath(0, 0, 0, 180)")) == 4
     # Los Angeles, Honolulu, Tokyo and Sydney sit side by side, cut nowhere near the Pacific
     pins = sorted(page.locator(".map__pin").all(), key=lambda p: p.bounding_box()["x"])
-    assert [p.get_attribute("data-code") for p in pins] == ["RJAA", "YSSY", "PHNL", "KLAX"]
+    assert [p.get_attribute("data-code") for p in pins] == ["NRT", "SYD", "HNL", "LAX"]
 
 
 def test_unwrap_keeps_far_apart_routes_together(open_map):
@@ -185,3 +179,34 @@ def test_empty_hide_and_destroy(open_map):
     page.evaluate("H.m.show(); H.m.destroy()")
     assert page.locator("#host > *").count() == 0
     assert page.errors == []
+
+
+def test_a_traced_trip_is_never_split_across_the_edges(open_map):
+    page = open_map("GLOBE")
+    page.locator('.map__trip[data-trip="11"]').click()
+    stage = boxes(page, ".map__stage")[0]
+    shown = page.locator(".map__pin:not(.is-off)")
+    assert sorted(p.get_attribute("data-code") for p in shown.all()) == ["AUS", "LAX", "SYD"]
+    xs = {p.get_attribute("data-code"): p.bounding_box()["x"] for p in shown.all()}
+    assert stage["l"] < xs["SYD"] < xs["LAX"] < xs["AUS"] < stage["r"]
+    assert degrees_across(page) < 260
+
+
+def test_a_route_over_the_pole_stays_in_the_frame(open_map):
+    page = open_map("POLAR")
+    stage, route = boxes(page, ".map__stage")[0], boxes(page, ".map__route")[0]
+    assert stage["top"] < route["top"] and route["b"] < stage["b"]
+
+
+def test_countdowns_move_and_a_trace_survives_new_data(open_map):
+    page = open_map("SAMPLE")
+    now = "Date.parse('2026-10-10T00:00:00Z')"
+    page.evaluate(f"H.update('SAMPLE', {{tok: 'DEN', hits: ['1-out-1', '1-ret-0'], now: {now}}})")
+    first = page.locator(".map__trip").first
+    first.click()
+    page.evaluate(f"H.update('SAMPLE', {{tok: 'DEN', hits: ['1-out-1', '1-ret-0'], now: {now} + 60000}})")
+    assert first.get_attribute("aria-pressed") == "true"  # same filter, newer data
+    page.evaluate("H.update('SAMPLE', {tok: 'LAX', hits: ['2-out-0']})")
+    assert page.locator('.map__trip[aria-pressed="true"]').count() == 0  # a new filter takes over
+    page.evaluate("document.querySelector('.map__pin').__mark = 1; H.m.tick(Date.now())")
+    assert page.evaluate("document.querySelector('.map__pin').__mark") == 1  # no redraw for a countdown

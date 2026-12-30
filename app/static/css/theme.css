@@ -98,7 +98,6 @@ body {
 h1, h2, h3, h4, p { margin: 0; }
 h1, h2, h3, h4 { font-weight: 700; line-height: 1.15; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-a:hover { background: var(--hover); }
 button, input { font: inherit; letter-spacing: inherit; }
 .wrap { width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter); }
 [hidden] { display: none !important; }
@@ -128,7 +127,6 @@ main:focus { outline: none; }
 .nav__admin { font-size: 14px; color: var(--text-1); }
 
 .theme-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 10px; border: 1px solid var(--line-control); background: transparent; color: var(--text-0); font-size: 14px; cursor: pointer; }
-.theme-toggle:hover { background: var(--hover); }
 .theme-toggle__track { position: relative; width: 40px; height: 22px; border: 1px solid var(--line-control); }
 .theme-toggle__thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; background: var(--text-0); }
 :root[data-theme="light"] .theme-toggle__thumb { left: 20px; }
@@ -142,10 +140,8 @@ main:focus { outline: none; }
   font-size: 15px; font-weight: 600; line-height: 1.2;
   text-decoration: none; white-space: nowrap; cursor: pointer;
 }
-.btn:hover, .chip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .btn[disabled] { cursor: not-allowed; border-style: dashed; background: transparent; color: var(--text-1); }
 .btn--primary { background: var(--text-0); color: var(--page); }
-.btn--primary:hover { background-image: none; background: var(--text-1); }
 .btn--ghost { background: transparent; border-color: transparent; }
 .btn--danger { border-color: var(--danger); color: var(--danger); }
 .btn--sm { min-height: 36px; padding: 5px 14px; font-size: 14px; }
@@ -186,6 +182,20 @@ main:focus { outline: none; }
 dialog.dialog { margin: auto; padding: 0; border: 0; background: var(--card); color: var(--text-0); }
 dialog.dialog::backdrop { background: var(--backdrop); }
 
+/* High contrast modes replace fills. Keep the ones that say who, and which button is pressed. */
+@media (forced-colors: active) {
+  :is(.swatch, .lane, .track, .track__done, .status, .next, .trip__who, .map__name, .theme-toggle__thumb) { forced-color-adjust: none; }
+  :is(.chip, .tok, .tf-seg__btn, .map__trip, .map__code, .day__n)[aria-pressed="true"], [aria-pressed="true"] > .map__code { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+
 @media (pointer: coarse) {
   .btn, .btn--sm, .chip, .theme-toggle { min-height: 44px; min-width: 44px; }
+}
+
+/* Only where something can hover: on a phone the last thing tapped would stay lit. */
+@media (hover: hover) {
+  a:hover { background: var(--hover); }
+  .theme-toggle:hover { background: var(--hover); }
+  .btn:hover, .chip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+  .btn--primary:hover { background-image: none; background: var(--text-1); }
 }
