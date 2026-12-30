@@ -63,7 +63,7 @@ def test_content_of_legs(make_page, base_url):
     first = page.locator(".leg").first
     txt = first.inner_text()
     assert "DEN" in txt and "JAX" in txt and "Denver" in txt and "Jacksonville" in txt
-    assert "lands in" in txt
+    assert " left" in txt
     assert "Boeing 737-900" in txt and "6 yrs" in txt and "N841DN" in txt
     # FlightAware: only where fa_url exists, accessible name, safe attrs
     fa = page.get_by_role("link", name="FlightAware for DL1200").first
@@ -184,6 +184,56 @@ def test_time_switch_changes_every_clock_and_is_remembered(make_page, base_url):
     assert errors == []
 
 
+def test_switching_clocks_drops_a_picked_day(make_page, base_url):
+    """The 30th on one clock can be the 31st on the next, so the pick cannot carry over."""
+    page, _ = make_page()
+    load(page, base_url + "/")
+    page.locator("#calendar button").first.click()
+    assert page.locator("#clearFilter").is_visible()
+    page.locator('[data-mode="utc"]').click()
+    assert page.locator("#clearFilter").is_hidden()
+    assert page.locator('#calendar button[aria-pressed="true"]').count() == 0
+    assert page.locator(".leg.is-dim").count() == 0
+    # a person is the same person on every clock
+    page.get_by_role("group", name="Show trips by").get_by_role("button", name="Alex").click()
+    page.locator('[data-mode="airport"]').click()
+    assert page.locator(".trip:visible").count() == 2
+
+
+def test_picking_a_day_from_a_person_keeps_the_keyboard_there(make_page, base_url):
+    page, _ = make_page()
+    load(page, base_url + "/")
+    page.get_by_role("group", name="Show trips by").get_by_role("button", name="Alex").click()
+    day = page.locator("#calendar button").first
+    key = day.get_attribute("data-key")
+    day.focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.dataset.key") == key
+
+
+def test_retries_do_not_steal_focus(make_page, base_url, harness):
+    harness(fail=True)
+    page, _ = make_page(clock=True)
+    page.goto(base_url + "/")
+    page.get_by_role("button", name="Try again").focus()
+    for ms in (5500, 10500):  # two automatic retries
+        page.clock.run_for(ms)
+        page.wait_for_timeout(300)
+    assert len(harness.log()) >= 3
+    assert page.evaluate("document.activeElement.textContent") == "Try again"
+
+
+def test_nothing_jumps_when_the_board_arrives(make_page, base_url):
+    page, _ = make_page()
+    page.add_init_script(
+        "window.__shift = 0; new PerformanceObserver(l => { for (const e of l.getEntries())"
+        " window.__shift += e.value; }).observe({type: 'layout-shift', buffered: true});"
+    )
+    load(page, base_url + "/")
+    page.wait_for_timeout(500)
+    assert page.evaluate("window.__shift") < 0.05
+
+
 def test_layover_and_impossible_connection(make_page, base_url, harness):
     page, _ = make_page()
     load(page, base_url + "/")
@@ -193,6 +243,12 @@ def test_layover_and_impossible_connection(make_page, base_url, harness):
     page.wait_for_selector(".trip")
     note = page.locator(".trip .alertbar").inner_text()
     assert note == "Check the date on DL1200. It leaves Atlanta 24h before UA100 lands there."
+    harness(mode="late_arrival")
+    page.reload()
+    page.wait_for_selector(".trip")
+    note = page.locator(".trip .alertbar").inner_text()
+    assert note == "This connection may be missed. UA100 is now due in Atlanta 1h after DL1200 leaves."
+    assert page.locator(".leg__time s").count() == 1
 
 
 def test_focus_preserved_and_filter_auto_clears(make_page, base_url, harness):
@@ -302,33 +358,44 @@ def test_relative_text_updates_without_rerender(make_page, base_url):
 # ---------- view, theme ----------
 
 
-def test_map_view_and_theme_wiring(make_page, base_url, wait_until):
+def test_map_view_shares_the_filters(make_page, base_url, wait_until):
     page, errors = make_page()
     load(page, base_url + "/")
     assert page.locator("#mapPanel").is_hidden()
     page.get_by_role("button", name="Map").click()
     page.wait_for_selector("#mapPanel:not([hidden])")
-    assert page.locator("#boardPanel").is_hidden()
+    for gone in ("#boardPanel", "#next", "#timeMode"):
+        assert page.locator(gone).is_hidden()
     assert page.get_by_role("button", name="Map").get_attribute("aria-pressed") == "true"
     # The map module is loaded with a dynamic import(); on a slow runner it can still be in
     # flight when the panel appears, so wait for the calls instead of reading them at once.
-    wait_until(
-        page,
-        "!!window.__mapCalls && ['setTheme','show','update'].every(n => window.__mapCalls.some(c => c[0] === n))",
-    )
-    calls = [c[0] for c in page.evaluate("window.__mapCalls")]
-    assert "setTheme" in calls and "show" in calls and "update" in calls
-    page.get_by_role("button", name=" theme. Switch to light.", exact=False).click()
-    assert page.evaluate("document.documentElement.getAttribute('data-theme')") == "light"
-    assert ["setTheme", "light"] in page.evaluate("window.__mapCalls")
-    # a map-originated selection flows into the board filter and back to the map
-    page.evaluate("window.__mapOpts.onSelectCode('KDEN')")
+    wait_until(page, "!!window.__mapCalls && window.__mapCalls.some(c => c[0] === 'update')")
+    last = "window.__mapCalls.filter(c => c[0] === 'update').at(-1)[1]"
+    assert page.evaluate(last) == {"n": 6, "tok": None, "hits": None}
+    # picking an airport on the map filters the board too
+    page.evaluate("window.__mapOpts.onSelectCode('DEN')")
+    assert page.evaluate(last)["tok"] == "DEN" and page.evaluate(last)["hits"] >= 1
     page.get_by_role("button", name="Board").click()
+    assert page.locator("#next").is_visible()
     assert page.locator('button.tok[data-tok="DEN"]').first.get_attribute("aria-pressed") == "true"
+    page.locator("#clearFilter").click()
     page.get_by_role("button", name="Map").click()
-    last = [c for c in page.evaluate("window.__mapCalls") if c[0] == "update"][-1][1]
-    assert last["filter"]["tok"] == "KDEN"
+    wait_until(page, f"{last}.hits === null")
     assert errors == []
+
+
+def test_flying_somewhere_with_the_tab_open_updates_my_time(make_page, base_url):
+    page, _ = make_page(clock=True)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+    load(page, base_url + "/")
+    assert "Eastern" in page.locator('[data-mode="mine"]').inner_text()
+    before = page.locator(".leg__time").first.inner_text()
+    cdp.send("Emulation.setTimezoneOverride", {"timezoneId": ""})
+    cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "America/Los_Angeles"})
+    page.clock.run_for(31000)
+    assert "Pacific" in page.locator('[data-mode="mine"]').inner_text()
+    assert page.locator(".leg__time").first.inner_text() != before
 
 
 def test_theme_persists_and_first_visit_honours_system(make_page, base_url):

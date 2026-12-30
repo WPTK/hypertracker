@@ -119,11 +119,105 @@ def test_order_is_airborne_then_next_to_leave_then_finished():
         trip(4, "flying", [air]),
     ]
     assert run("v.map((t) => t.owner)", trips) == ["flying", "soon", "later", "done"]
-    up = "((n) => [n.airborne, n.flights.map((f) => f.trip.owner)])(T.nextUp(v, now))"
-    assert run(up, trips) == [True, ["flying"]]
-    assert run(up, trips[:3]) == [False, ["soon"]]
-    assert run(up, [trip(3, "soon", [{**OUT, "flight_status": "cancelled"}]), trips[1]]) == [False, ["later"]]
-    assert run(up, trips[:1]) == [False, []]
+    up = "((n) => [n.state, n.flights.map((f) => f.trip.owner)])(T.nextUp(v, now))"
+    assert run(up, trips) == ["air", ["flying"]]
+    assert run(up, trips[:3]) == ["next", ["soon"]]
+    assert run(up, [trip(3, "soon", [{**OUT, "flight_status": "cancelled"}]), trips[1]]) == [
+        "next",
+        ["later"],
+    ]
+    assert run(up, trips[:1]) == ["next", []]
+
+
+def test_banner_keeps_a_flight_that_should_be_up_until_it_lands():
+    """No live signal yet, or ever: the board must not skip ahead to the flight after it."""
+    up = "((n) => [n.state, n.flights.map((f) => f.leg.flight_no)])(T.nextUp(v, now))"
+    gone = leg(
+        0,
+        "A",
+        "B",
+        "2026-12-30 03:50Z",
+        "2026-12-30 07:00Z",
+        "2026-12-30 03:50Z",
+        "2026-12-30 07:00Z",
+        flight_no="UA1",
+    )
+    then = leg(
+        1,
+        "B",
+        "C",
+        "2026-12-30 09:00Z",
+        "2026-12-30 11:00Z",
+        "2026-12-30 09:00Z",
+        "2026-12-30 11:00Z",
+        flight_no="UA2",
+    )
+    assert run(up, [trip(1, "jq", [gone, then])]) == ["due", ["UA1"]]
+    assert run(up, [trip(1, "jq", [{**gone, "live_state": "airborne"}, then])]) == ["air", ["UA1"]]
+    assert run(up, [trip(1, "jq", [{**gone, "flight_status": "landed"}, then])]) == ["next", ["UA2"]]
+    assert run(up, [trip(1, "jq", [{**gone, "flight_status": "cancelled"}, then])]) == ["next", ["UA2"]]
+    late = {**gone, "dep_utc_est": "2026-12-30 05:00Z", "arr_utc_est": "2026-12-30 08:10Z"}
+    assert run(up, [trip(1, "jq", [late, then])]) == ["next", ["UA1"]]
+
+
+def test_two_in_the_air_soonest_down_first_counting_delays():
+    up = "((n) => [n.state, n.flights.map((f) => f.trip.owner)])(T.nextUp(v, now))"
+    fly = {"live_state": "airborne"}
+    a = leg(
+        0, "A", "B", "2026-12-30 02:00Z", "2026-12-30 06:00Z", "2026-12-30 02:00Z", "2026-12-30 06:00Z", **fly
+    )
+    b = leg(
+        0, "A", "B", "2026-12-30 02:00Z", "2026-12-30 07:00Z", "2026-12-30 02:00Z", "2026-12-30 07:00Z", **fly
+    )
+    assert run(up, [trip(1, "ana", [a]), trip(2, "ben", [b])]) == ["air", ["ana", "ben"]]
+    late = {**a, "arr_utc_est": "2026-12-30 09:00Z"}
+    assert run(up, [trip(1, "ana", [late]), trip(2, "ben", [b])]) == ["air", ["ben", "ana"]]
+    # an answer that has gone stale does not put anyone in the air
+    stale = {**a, "live_state": None, "flight_status": "airborne"}
+    assert run(up, [trip(1, "ana", [stale]), trip(2, "ben", [b])]) == ["air", ["ben"]]
+
+
+def test_friends_on_the_same_flight_are_all_named():
+    up = "T.nextUp(v, now).flights.map((f) => f.trip.owner)"
+    assert run(up, [trip(1, "ana", [OUT]), trip(2, "ben", [OUT]), trip(3, "cy", [BACK])]) == ["ana", "ben"]
+
+
+def test_when_text_follows_the_flight_that_matters():
+    when = "v.map((t) => T.whenText(t, now))"
+    assert run(when, [trip(1, "a", [OUT], [BACK])]) == ["departs in 11d 10h"]
+    done = leg(
+        0, "A", "B", "2026-12-29 10:00Z", "2026-12-29 12:00Z", "2026-12-29 10:00Z", "2026-12-29 12:00Z"
+    )
+    assert run(when, [trip(1, "a", [done], [BACK])]) == ["departs in 18d 3h"]
+    assert run(when, [trip(1, "a", [done])]) == ["landed 16h ago"]
+
+
+def test_banner_counts_a_flight_without_a_time():
+    up = "T.nextUp(v, now).flights.map((f) => f.leg.flight_no)"
+    timed = leg(
+        1,
+        "IAH",
+        "AUS",
+        "2027-01-26 16:20-06:00",
+        "2027-01-26 17:21-06:00",
+        "2027-01-26 22:20Z",
+        "2027-01-26 23:21Z",
+        flight_no="UA1711",
+    )
+    untimed = {
+        "seq": 0,
+        "from": "NZAA",
+        "to": "IAH",
+        "date_local": "2027-01-26",
+        "flight_no": "UA6758",
+        "manual": True,
+    }
+    assert run(up, [trip(1, "jq", [untimed, timed])]) == ["UA6758"]
+    # on the day: once the flight after it has gone, this one is history
+    today = {**untimed, "date_local": "2026-12-30"}
+    gone = {**timed, "dep_utc": "2026-12-30 01:00Z", "arr_utc": "2026-12-30 02:00Z"}
+    assert run(up, [trip(1, "jq", [today, gone])]) == []
+    assert run(up, [trip(1, "jq", [{**untimed, "date_local": "2026-12-20"}])]) == []
 
 
 def test_calendar_marks_flights_and_days_away():
@@ -143,6 +237,32 @@ def test_calendar_marks_flights_and_days_away():
     # both people keep a line all week, so nobody jumps rows
     assert {len(d["lanes"]) for d in weeks[2]} == {2}
     assert [d["n"] for d in weeks[3] if d["flyers"]] == [17]
+
+
+def test_a_delay_shows_the_new_time_on_every_clock():
+    late = {**OUT, "dep_utc_est": "2027-01-10 17:45Z", "arr_utc_est": "2027-01-11 14:33Z"}
+    now = "(({depNow: d, arrNow: a}) => [d && [d.date, d.time], a])(v[0].legs[0])"
+    # 22:30 in Perth becomes 01:45 the next day; three minutes on arrival is not worth a line
+    assert run(now, [trip(1, "macd", [late])], "airport") == [["2027-01-11", "1:45 AM"], None]
+    assert run(now, [trip(1, "macd", [late])], "mine") == [["2027-01-10", "12:45 PM"], None]
+    assert run(now, [trip(1, "macd", [late])], "utc") == [["2027-01-10", "17:45"], None]
+    assert run(now, [trip(1, "macd", [OUT])]) == [None, None]
+
+
+def test_a_delay_can_break_a_connection():
+    second = {**BACK, "dep_utc": "2027-01-11 16:00Z", "arr_utc": "2027-01-12 06:00Z", "seq": 1}
+    gaps = "((l) => [l.gap, l.gapNow])(v[0].legs[1])"
+    hour = 3600 * 1000
+    assert run(gaps, [trip(1, "macd", [OUT, second])]) == [1.5 * hour, 1.5 * hour]
+    late = {**OUT, "arr_utc_est": "2027-01-11 17:00Z"}
+    assert run(gaps, [trip(1, "macd", [late, second])]) == [1.5 * hour, -1 * hour]
+
+
+def test_return_before_arrival_is_flagged_but_a_stay_is_not():
+    gaps = "v[0].dirs.map((d) => d.legs.map((l) => l.gap))"
+    assert run(gaps, [trip(1, "macd", [OUT], [BACK])]) == [[None], [None]]
+    early = {**BACK, "dep_utc": "2027-01-11 08:30Z"}
+    assert run(gaps, [trip(1, "macd", [OUT], [early])]) == [[None], [-6 * 3600 * 1000]]
 
 
 def test_trip_with_no_times_still_has_a_place():

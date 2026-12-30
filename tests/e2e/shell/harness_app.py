@@ -25,7 +25,7 @@ STUBBED = {"js/identity.js", "js/tripForm.js", "js/map.js", "css/map.css", "css/
 
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: https://*.tile.openstreetmap.org; font-src 'self'; connect-src 'self'; "
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
     "frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://discord.com"
 )
 
@@ -188,6 +188,8 @@ def payload(mode: str):
     elif mode == "bad_connection":
         early = flight("out", 1, "DL1200", "KATL", "KDEN", 15 * H, 4 * H, -4, -6, now)
         trips[1]["out"] = [alex2_a, early]
+    elif mode == "late_arrival":
+        alex2_a["arr_utc_est"] = _fmt(now + 41 * H, 0, False)
     elif mode == "no_air":
         alex_out["live_state"] = None
     return {

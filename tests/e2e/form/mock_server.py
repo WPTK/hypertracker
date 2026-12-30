@@ -19,6 +19,7 @@ Manual rows: ok if both airports are known, else airport_unknown.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import secrets
 import threading
 import time
@@ -46,6 +47,7 @@ IATA_TO_ICAO = {v[0]: k for k, v in AIRPORTS.items()}
 FLIGHTS = {
     "DL1200": ("KJAX", "KDEN", "08:15", "10:05", "Boeing 737-800"),
     "DL5555": ("KJAX", "KDEN", "08:15", "10:05", "Boeing 737-800"),
+    "DL1300": ("KDEN", "KORD", "08:00", "11:00", "Boeing 737-800"),
     "DL1201": ("KATL", "KLAX", "12:00", "14:30", "Airbus A321"),
     "DL1202": ("KLAX", "KATL", "16:00", "23:40", "Airbus A321"),
 }
@@ -77,6 +79,13 @@ def icao(code: str) -> str | None:
     if code in AIRPORTS:
         return code
     return IATA_TO_ICAO.get(code)
+
+
+def to_utc(date: str, clock: str | None, hours_behind: int) -> str | None:
+    if not clock:
+        return None
+    t = dt.datetime.fromisoformat(f"{date} {clock}") + dt.timedelta(hours=hours_behind)
+    return t.strftime("%Y-%m-%d %H:%MZ")
 
 
 def leg_for(
@@ -112,8 +121,8 @@ def leg_for(
         "to_lon": None,
         "dep_local": f"{date} {dep}-04:00" if dep else None,
         "arr_local": f"{date} {arr}-06:00" if arr else None,
-        "dep_utc": None,
-        "arr_utc": None,
+        "dep_utc": to_utc(date, dep, 4),
+        "arr_utc": to_utc(date, arr, 6),
         "reg": None,
         "ac_type": None,
         "ac_model": model,

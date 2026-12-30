@@ -460,7 +460,10 @@ def test_page_and_its_files_change_address_together(client, monkeypatch, tmp_pat
         assert link.startswith(main_mod.ASSETS + "/"), (
             link
         )  # nothing a CDN could still hold from last release
-        assert client.get("/" + link).status_code == 200, link
+        r = client.get("/" + link)
+        assert r.status_code == 200 and "immutable" in r.headers["cache-control"], link
+    old = client.get("/static/0123456789ab/js/main.js")  # another release's address
+    assert old.status_code == 404 and old.headers["cache-control"] == "no-store"
     # modules only import relatively, so the version in the address reaches every one of them
     for js in (main_mod.STATIC_DIR / "js").glob("*.js"):
         for target in re.findall(
@@ -478,11 +481,7 @@ def test_security_headers_present(client):
     r = client.get("/")
     csp = r.headers["content-security-policy"]
     assert "default-src 'self'" in csp and "script-src 'self'" in csp
-    assert (
-        " https://tile.openstreetmap.org " in csp
-        and "https://*.tile.openstreetmap.org" in csp
-        and "frame-ancestors 'none'" in csp
-    )
+    assert "img-src 'self' data:;" in csp and "frame-ancestors 'none'" in csp  # nothing from other sites
     assert "form-action 'self' https://discord.com" in csp
     assert r.headers["referrer-policy"] and r.headers["permissions-policy"]
     assert client.get("/api/trips").headers["content-security-policy"] == csp
@@ -579,3 +578,12 @@ def test_aerodatabox_en_route_colours_the_leg_when_airplanes_live_sees_nothing(c
         assert leg()["live_state"] is None
     finally:
         flightstatus.reset()
+
+
+def test_a_shared_link_shows_the_picture(client, monkeypatch):
+    monkeypatch.setattr(config, "BASE_URL", "https://board.example/ht/")
+    page = client.get("/").text
+    assert '<meta property="og:image" content="https://board.example/ht/static/img/social.png">' in page
+    r = client.get("/static/img/social.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert (int.from_bytes(r.content[16:20]), int.from_bytes(r.content[20:24])) == (1200, 630)

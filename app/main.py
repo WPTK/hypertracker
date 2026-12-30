@@ -123,7 +123,7 @@ app.include_router(preview.router)
 
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; font-src 'self'; connect-src 'self'; "
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
     "frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://discord.com"
 )
 
@@ -134,8 +134,11 @@ async def security_headers(request: Request, call_next):
     h = resp.headers
     h.setdefault("Content-Security-Policy", CSP)
     h.setdefault("X-Content-Type-Options", "nosniff")
-    if "/static/" in request.url.path:
-        h.setdefault("Cache-Control", "no-cache")  # revalidate (ETag) so a deploy is never half-cached
+    if f"/{ASSETS}/" in request.url.path and resp.status_code in (200, 304):
+        h.setdefault("Cache-Control", "public, max-age=31536000, immutable")  # the address changes instead
+    elif "/static/" in request.url.path:
+        # An address from another release is a 404 here: nobody may remember that.
+        h.setdefault("Cache-Control", "no-cache" if resp.status_code < 400 else "no-store")
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     h.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=(), usb=()")
@@ -272,7 +275,10 @@ def _is_configured() -> bool:
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
     user = auth.current_user(request)
-    ctx = {"user": user, "base_path": _base(request), "assets": ASSETS}
+    # Link previews need whole addresses. The picture's stays the same across releases, because
+    # links shared earlier keep asking for it.
+    public_url = config.BASE_URL.rstrip("/")
+    ctx = {"user": user, "base_path": _base(request), "assets": ASSETS, "public_url": public_url}
     # The board is gated only when OPEN_BOARD is off and nobody is logged in.
     ctx["gated"] = not user and not config.OPEN_BOARD
     ctx["is_admin"] = auth.is_admin(user)

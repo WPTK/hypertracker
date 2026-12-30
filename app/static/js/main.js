@@ -48,7 +48,6 @@ function announce(msg) {
 }
 
 /* ---------- theme ---------- */
-let map = null;
 function currentTheme() {
   return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
 }
@@ -66,7 +65,6 @@ function setTheme(theme) {
   else document.documentElement.removeAttribute("data-theme");
   try { localStorage.setItem(THEME_KEY, theme); } catch (_) { /* storage blocked */ }
   syncThemeUi();
-  if (map) { try { map.setTheme(theme); } catch (_) { /* map must never break the page */ } }
 }
 const themeToggle = $("themeToggle");
 if (themeToggle) themeToggle.addEventListener("click", () => setTheme(currentTheme() === "light" ? "dark" : "light"));
@@ -74,7 +72,13 @@ syncThemeUi();
 
 /* ---------- which clock: the viewer's own, each airport's, or UTC ---------- */
 let deviceTz = "UTC";
-try { deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (_) { /* keep UTC */ }
+/** Pick up the viewer's zone, which changes when they fly somewhere with the tab open. */
+function readZone() {
+  const was = deviceTz;
+  try { deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (_) { /* keep the last one */ }
+  return deviceTz !== was;
+}
+readZone();
 const MODE_KEY = "ht-time";
 const MODES = ["mine", "airport", "utc"];
 let mode = "mine";
@@ -141,6 +145,8 @@ const noFilter = () => ({ tok: null, date: null, who: null });
 let identity = null;
 let tripForm = null;
 
+let map = null;
+
 const boardEl = $("board");
 
 function nowMs() { return Date.now() + state.skew; }
@@ -169,6 +175,9 @@ async function start() {
     } catch (_) { tripForm = null; }
   }
   load();
+  /* Fetch the map before it is opened, once the board has had the network to itself: a tab
+     left open across a release would ask for a file that is no longer there. */
+  setTimeout(() => import("./map.js").catch(() => { /* ensureMap() reports it */ }), 5000);
   setInterval(refreshTimes, 30000);
 }
 
@@ -280,8 +289,8 @@ function renderStamp() {
 }
 
 function renderLoadError() {
-  const panel = $("boardPanel");
-  if (panel) panel.setAttribute("aria-busy", "false");
+  reveal();
+  if (boardEl.querySelector("[data-action=retry]")) return; // already said so; keep the focus where it is
   boardEl.replaceChildren(
     h("div", { class: "empty", role: "alert" },
       h("h2", { text: "Could not load the board" }),
@@ -298,12 +307,19 @@ let tripEls = [];     // {el, trip}
 
 function activeKey() {
   const a = document.activeElement;
-  if (!a || !a.closest || !a.closest("#boardPanel")) return null;
+  if (!a || !a.closest || !a.closest("#boardPanel, #filters, #next")) return null;
   return a.getAttribute("data-key");
 }
 function findByKey(key) {
   for (const el of document.querySelectorAll("[data-key]")) if (el.getAttribute("data-key") === key) return el;
   return null;
+}
+
+/* The first answer is in, good or bad: swap the placeholder for the page. */
+function reveal() {
+  $("loading").hidden = true;
+  $("content").hidden = false;
+  $("boardPanel").setAttribute("aria-busy", "false");
 }
 
 function renderBoard(force) {
@@ -313,8 +329,7 @@ function renderBoard(force) {
   const sig = JSON.stringify([
     state.data.trips, state.data.me, isAdmin(), trips.map((t) => [t.id, canManage(t.owner, t.id)]), today,
   ]);
-  const panel = $("boardPanel");
-  if (panel) panel.setAttribute("aria-busy", "false");
+  reveal();
   if (!force && sig === lastSig) { refreshTimes(); return; }
   lastSig = sig;
   lastToday = today;
@@ -339,7 +354,7 @@ function renderBoard(force) {
 
 function emptyState() {
   return h("div", { class: "empty" },
-    h("h2", { text: "Nobody is flying right now" }),
+    h("h2", { text: "No trips on the board" }),
     h("button", { type: "button", class: "btn btn--primary", "data-action": "add", "data-key": "add-empty", text: "Add a trip" }));
 }
 
@@ -353,7 +368,10 @@ function updateTrack(rec, leg, now) {
   const dep = depMs(leg), arr = arrMs(leg);
   const flying = isAirborne(leg) && dep != null && arr != null;
   const total = parseUtc(leg.arr_utc) - parseUtc(leg.dep_utc);
-  setText(rec.label, flying ? relativeText(leg, now) : leg.arr_utc && leg.dep_utc && total > 0 ? duration(total) : "");
+  const down = !flying && arr != null && now >= arr && leg.flight_status !== "cancelled";
+  setText(rec.label, flying ? (arr > now ? `${duration(arr - now)} left` : "Due now")
+    : down ? relativeText(leg, now)
+      : leg.arr_utc && leg.dep_utc && total > 0 ? duration(total) : "");
   rec.done.hidden = !flying;
   if (flying) rec.done.style.width = `${Math.round(100 * Math.min(1, Math.max(0, (now - dep) / (arr - dep))))}%`;
 }
@@ -374,37 +392,42 @@ let nextRec = null;
 function renderNext(force) {
   const sec = $("next");
   const now = nowMs();
-  const { airborne, flights } = nextUp(view, now);
-  const key = airborne + flights.map((f) => f.key).join();
+  const { state: when, flights } = nextUp(view, now);
+  const key = when + (flights[0] && flights[0].leg.live_state) + flights.map((f) => f.key).join();
   if (force || key !== nextKey) {
     nextKey = key;
-    sec.hidden = !flights.length;
+    sec.hidden = !flights.length || state.view === "map";
     if (!flights.length) { nextRec = null; sec.replaceChildren(); return; }
     const [f, ...more] = flights;
     const { leg, trip } = f;
     const line = track();
     const rel = h("p", { class: "next__rel" });
-    const end = (side, clock, cls) => h("p", { class: `next__end${cls}` },
-      h("strong", { text: clock ? clock.time : "Time not set" }), h("span", { text: placeOf(leg, side) }));
+    const end = (side, clock, revised, cls) => h("p", { class: `next__end${cls}` },
+      h("strong", null, timeText(clock, revised)),
+      revised && revised.date !== clock.date ? h("span", { text: dayLabel(revised.date, null) }) : null,
+      h("span", { text: placeOf(leg, side) }));
     const codeOf = (side) => h("span", { class: "next__code", text: displayCode(leg[`${side}_iata`], leg[side]) || "?" });
-    const mid = h("p", { class: "next__end next__mid" }, h("span", { text: dayLabel(f.day, todayOn((parseStamp(leg.dep_local) || {}).offMin)) }));
+    const dayEl = h("span");
+    const mid = h("p", { class: "next__end next__mid" }, dayEl);
     const link = identLink(leg, "next");
     const model = leg.ac_model || leg.ac_type;
     if (link) mid.append(link, model ? `, ${model}` : "");
     const rest = more.map((m) => ({ m, el: h("li") }));
     sec.className = `next c-${trip.color}`;
     sec.replaceChildren(h("div", { class: "wrap next__in" },
-      h("div", null, h("h2", { class: "next__title", id: "nextTitle", text: airborne ? "In the air now" : "Next flight" }),
+      h("div", null, h("h2", { class: "next__title", id: "nextTitle", text: { air: "In the air now", due: leg.live_state === "on_ground" ? "On the ground" : "Should be in the air", next: "Next flight" }[when] }),
         h("p", { class: "next__who", text: trip.name }), rel),
       h("div", { class: "next__route" },
         codeOf("from"), line.el, codeOf("to"),
-        end("from", f.dep, ""), mid, end("to", f.arr, " next__to")),
+        end("from", f.dep, f.depNow, ""), mid, end("to", f.arr, f.arrNow, " next__to")),
       rest.length ? h("ul", { class: "next__more" }, rest.map((r) => r.el)) : null));
-    nextRec = { leg, rel, line, rest };
+    nextRec = { leg, rel, line, rest, day: f.day, dayEl, due: when === "due" };
   }
   if (!nextRec) return;
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  setText(nextRec.rel, cap(relativeText(nextRec.leg, now)));
+  setText(nextRec.rel, nextRec.due ? `Due to land in ${duration(arrMs(nextRec.leg) - now)}` : cap(relativeText(nextRec.leg, now)));
+  nextRec.rel.hidden = !nextRec.rel.textContent; // no times, no countdown
+  setText(nextRec.dayEl, legDay(nextRec.leg, nextRec.day));
   updateTrack(nextRec.line, nextRec.leg, now);
   if (isAirborne(nextRec.leg)) setText(nextRec.line.label, ""); // the countdown is already in big type
   for (const { m, el } of nextRec.rest) {
@@ -442,17 +465,25 @@ function tripSummary(leg) {
   return leg.flight_no || "trip";
 }
 
-/* Between two flights: how long the stop is, or a warning when the dates cannot be right. */
+/* Between two flights: how long the stop is, or a warning when the dates cannot be right or
+   a delay means the next flight leaves first. */
 function stopEl(l) {
   if (l.gap == null) return null;
   const city = placeOf(l.leg, "from");
-  if (l.gap >= 0) return h("li", { class: "legs__stop", text: `${duration(l.gap)} in ${city}` });
   const a = l.leg.flight_no || "this flight", b = l.prev.flight_no || "the flight before it";
+  if (l.gap >= 0 && l.gapNow >= 0) return h("li", { class: "legs__stop", text: `${duration(l.gapNow)} in ${city}` });
+  if (l.gap >= 0) return h("li", { class: "alertbar", text: `This connection may be missed. ${b} is now due in ${city} ${duration(-l.gapNow)} after ${a} leaves.` });
   return h("li", { class: "alertbar", text: `Check the date on ${a}. It leaves ${city} ${duration(-l.gap)} before ${b} lands there.` });
 }
 
 function tok(value, key) {
   return h("button", { type: "button", class: "tok", "data-tok": value, "data-key": `tok:${key}`, "aria-pressed": "false", "aria-label": `Find ${value}`, text: value });
+}
+
+/* The time, or the planned time struck out with the new one after it. */
+function timeText(clock, revised) {
+  if (!clock) return "Time not set";
+  return revised ? [h("s", null, h("span", { class: "sr-only", text: "Was " }), clock.time), " ", revised.time] : clock.time;
 }
 
 function legEl(l, trip) {
@@ -461,10 +492,10 @@ function legEl(l, trip) {
   const dayEl = h("span", { class: "leg__day" });
   const statusEl = h("span", { class: "status" });
   const line = track();
-  const end = (side, code, clock, cls) => h("div", { class: `leg__end${cls}` },
+  const end = (side, code, clock, revised, cls) => h("div", { class: `leg__end${cls}` },
     code ? tok(code, `${l.key}-${side}`) : h("span", { class: "tok", text: "?" }),
-    h("p", { class: "leg__time", text: clock ? clock.time : "Time not set" }),
-    side === "to" && clock && clock.date !== l.day ? h("p", { class: "leg__late", text: dayLabel(clock.date, null) }) : null,
+    h("p", { class: "leg__time" }, timeText(clock, revised)),
+    clock && (revised || clock).date !== l.day ? h("p", { class: "leg__late", text: dayLabel((revised || clock).date, null) }) : null,
     h("p", { class: "leg__city", text: placeOf(leg, side) }));
 
   const model = leg.ac_model || leg.ac_type;
@@ -475,22 +506,26 @@ function legEl(l, trip) {
   const el = h("li", { class: "leg", "data-leg": l.key },
     h("div", { class: "leg__top" }, dayEl, identLink(leg, `fa:${l.key}`)),
     from || to
-      ? h("div", { class: "leg__mid" }, end("from", from, l.dep, ""), line.el, end("to", to, l.arr, " leg__end--to"))
+      ? h("div", { class: "leg__mid" }, end("from", from, l.dep, l.depNow, ""), line.el, end("to", to, l.arr, l.arrNow, " leg__end--to"))
       : h("p", { class: "leg__note", text: leg.unverified ? "This flight is not in the schedule, so the airports are unconfirmed." : "Airports not confirmed yet." }),
     h("div", { class: "leg__foot" }, h("span", { class: "leg__ac" }, h("span", { class: "sr-only", text: "Aircraft: " }), ac), statusEl));
   legRecs.push({ el, l, trip, dayEl, line, statusEl });
   return el;
 }
 
+/* "Today" goes by the clock in use: in airport time, by the clock where the flight leaves. */
+function legDay(leg, day) { return dayLabel(day, todayOn((parseStamp(leg.dep_local) || {}).offMin)); }
+
 /* Recompute time-dependent text without rebuilding the board. */
 function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 function refreshTimes() {
   if (!state.data) return;
+  if (readZone()) { syncModeUi(); renderBoard(true); return; }
   if (lastToday && todayOn(null) !== lastToday) { renderBoard(true); return; }
   const now = nowMs();
   for (const r of legRecs) {
     const { leg, day } = r.l;
-    setText(r.dayEl, dayLabel(day, todayOn((parseStamp(leg.dep_local) || {}).offMin)) || "Date not set");
+    setText(r.dayEl, legDay(leg, day) || "Date not set");
     updateTrack(r.line, leg, now);
     const st = legStatus(leg, now);
     const cls = `status status--${st.key}`;
@@ -498,6 +533,7 @@ function refreshTimes() {
     setText(r.statusEl, st.label);
   }
   renderNext(false);
+  if (map && state.view === "map") map.tick(now);
 }
 
 /* ---- people and calendar ---- */
@@ -518,7 +554,7 @@ function renderCalendar() {
     if (!d) return h("div", { class: "day day--blank" });
     const n = d.flyers.length
       ? h("button", { type: "button", class: "day__n", "data-date": d.iso, "data-key": `day:${d.iso}`, "aria-pressed": "false", "aria-label": `${dayLabel(d.iso, null)}, ${d.flyers.join(" and ")} flying`, text: d.n })
-      : h("span", { class: "day__n", text: d.n });
+      : h("span", { class: "day__n", "aria-hidden": "true", text: d.n }); // nothing to say about it
     return h("div", { class: `day${d.iso === today ? " day--today" : ""}` }, n,
       d.lanes.map((p) => h("span", { class: `lane c-${p.color}${p.state ? ` lane--${p.state}` : ""}`, "aria-hidden": "true", text: p.state === "fly" ? p.name : "" })));
   };
@@ -537,7 +573,7 @@ function legMatches(r, f) {
   if (f.date) return day === f.date;
   if (!f.tok) return true;
   const t = f.tok.toUpperCase();
-  return [leg.flight_no, leg.from, leg.from_iata, leg.to, leg.to_iata].some((v) => v && String(v).toUpperCase() === t);
+  return [leg.from, leg.from_iata, leg.to, leg.to_iata].some((v) => v && String(v).toUpperCase() === t);
 }
 
 /* Flights that match keep their card, others on the same trip step back, and trips with no
@@ -578,8 +614,11 @@ function applyFilter() {
 function setFilter(next) {
   const whoChanged = (next.who || null) !== state.filter.who;
   state.filter = { ...noFilter(), ...next };
+  const key = activeKey();
   if (whoChanged) renderCalendar();
   applyFilter();
+  const again = whoChanged && key && document.activeElement === document.body && findByKey(key);
+  if (again) again.focus({ preventScroll: true });
 }
 function toggleTok(code) {
   const cur = state.filter.tok;
@@ -588,81 +627,38 @@ function toggleTok(code) {
 function toggleDate(d) { setFilter(state.filter.date === d ? {} : { date: d }); }
 
 /* ---------- map ---------- */
-let mapMod = null;
-let mapDirty = true;
-
-function allLegs() {
-  const out = [];
-  if (state.data) for (const t of state.data.trips) out.push(...(t.out || []), ...(t.ret || []));
-  return out;
-}
-/* The map matches airport filters on ICAO codes, so translate a displayed IATA code. */
-function mapFilter() {
-  const f = state.filter;
-  let tok = f.tok;
-  if (tok) {
-    const up = tok.toUpperCase();
-    for (const l of allLegs()) {
-      if (l.from_iata && l.from_iata.toUpperCase() === up && l.from) { tok = l.from; break; }
-      if (l.to_iata && l.to_iata.toUpperCase() === up && l.to) { tok = l.to; break; }
-    }
-  }
-  return { tok, date: f.date };
-}
-/* The map hands back ICAO codes or flight numbers; show what the board shows. */
-function displayFor(code) {
-  const up = String(code).toUpperCase();
-  for (const l of allLegs()) {
-    if (l.from && l.from.toUpperCase() === up) return displayCode(l.from_iata, l.from);
-    if (l.to && l.to.toUpperCase() === up) return displayCode(l.to_iata, l.to);
-  }
-  return String(code);
-}
-
 function syncMap() {
-  if (!map || !state.data) { mapDirty = true; return; }
-  if (state.view !== "map") { mapDirty = true; return; }
-  try { map.update(state.data.trips, mapFilter()); mapDirty = false; } catch (_) { /* ignore */ }
+  if (!map || state.view !== "map" || !state.data) return;
+  const { tok, date, who } = state.filter;
+  const hits = tok || date || who ? new Set(legRecs.filter((r) => legMatches(r, state.filter)).map((r) => r.l.key)) : null;
+  map.update(view, { now: nowMs(), tok, hits, filter: [tok, date, who].join("|") });
 }
 
 async function ensureMap() {
   if (map) return map;
   try {
-    mapMod = mapMod || await import("./map.js");
-    map = mapMod.createMap($("map"), {
-      onSelectCode: (code) => { if (code) toggleTok(displayFor(code)); },
-      onSelectDate: (d) => {
-        const cur = state.filter.date;
-        if ((d || null) !== cur) setFilter(d ? { date: d } : {});
-      },
-    });
-    map.setTheme(currentTheme());
+    const mod = await import("./map.js");
+    map = map || mod.createMap($("map"), { onSelectCode: toggleTok });
   } catch (_) {
-    map = null;
     const panel = $("mapPanel");
-    if (panel && !panel.querySelector(".notice")) {
-      panel.append(h("p", { class: "notice", role: "alert", text: "The map didn't load. The board still works." }));
+    if (!panel.querySelector(".notice")) {
+      panel.append(h("p", { class: "notice", role: "alert", text: "The map didn't load. Reload the page to try again. The board still works." }));
     }
   }
   return map;
 }
 
-async function setView(view) {
-  state.view = view;
-  const isMap = view === "map";
+async function setView(next) {
+  state.view = next;
+  const isMap = next === "map";
   $("viewBoard").setAttribute("aria-pressed", String(!isMap));
   $("viewMap").setAttribute("aria-pressed", String(isMap));
   $("boardPanel").hidden = isMap;
+  $("timeMode").hidden = isMap;
+  $("next").hidden = isMap || !nextRec;
   $("mapPanel").hidden = !isMap;
-  if (isMap) {
-    const m = await ensureMap();
-    if (m && state.view === "map") {
-      try { m.setTheme(currentTheme()); m.show(); } catch (_) { /* ignore */ }
-      syncMap();
-    }
-  } else if (map) {
-    try { map.hide(); } catch (_) { /* ignore */ }
-  }
+  if (!isMap) { if (map) map.hide(); return; }
+  if (await ensureMap() && state.view === "map") { map.show(); syncMap(); }
 }
 
 /* ---------- static handlers ---------- */
@@ -672,9 +668,8 @@ function wireStaticHandlers() {
   $("clearFilter").addEventListener("click", () => {
     setFilter({});
     /* Clear hides itself, so hand focus to a stable control. */
-    const first = boardEl.querySelector("button.tok");
-    if (first) first.focus({ preventScroll: true });
-    else $("openAdd").focus();
+    const next = $("people").hidden ? $("openAdd") : $("people").firstElementChild;
+    next.focus({ preventScroll: true });
   });
   $("retryNow").addEventListener("click", () => { announce("Trying again."); load({ force: true }); });
   $("calendar").addEventListener("click", (e) => {

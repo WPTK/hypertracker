@@ -151,17 +151,54 @@ def test_logged_in_hides_name_and_saves_without_panel(make_page, api):
 def test_kind_switch_carries_values(page):
     open_new(page)
     r = row(page)
-    type_flight(r, "DL1200", **{"from": "jax", "to": "den"})
+    type_flight(r, "DL1200")
     r.get_by_role("button", name="Airports").click()
     expect(f(r, "flight_no")).to_be_hidden()
-    assert f(r, "from").input_value() == "jax" and f(r, "to").input_value() == "den"
+    f(r, "from").fill("jax")
     assert f(r, "date").input_value() == TODAY
     f(r, "to").fill("ord")
     r.get_by_role("button", name="Flight number").click()
     expect(f(r, "flight_no")).to_be_visible()
     assert f(r, "flight_no").input_value() == "DL1200"
-    assert f(r, "to").input_value() == "ord"
+    # what was typed is still sent, so it stays in sight
+    expect(f(r, "to")).to_be_visible()
+    assert f(r, "from").input_value() == "jax" and f(r, "to").input_value() == "ord"
     assert r.get_by_role("button", name="Flight number").get_attribute("aria-pressed") == "true"
+
+
+@pytest.mark.parametrize("unknown", ["DL9999", "UA1", "BA1"])  # not found, service down, quota used up
+def test_airports_are_asked_for_only_when_the_lookup_cannot_help(page, unknown):
+    open_new(page)
+    r = row(page)
+    expect(f(r, "from")).to_be_hidden()
+    type_flight(r, "DL1200")
+    expect(r.locator(".tf-card--ok")).to_be_visible()
+    expect(f(r, "from")).to_be_hidden()
+    type_flight(r, unknown)
+    expect(f(r, "from")).to_be_visible()
+    expect(f(r, "to")).to_be_visible()
+
+
+def test_leaving_before_landing_warns_but_still_saves(page, api):
+    open_new(page)
+    set_name(page)
+    type_flight(row(page), "DL1200")  # lands in Denver 16:05Z
+    page.click(".tf-add[data-dir=out]")
+    r2 = row(page, 1)
+    type_flight(r2, "DL1300")  # leaves Denver 12:00Z the same day
+    note = r2.locator(".alertbar")
+    expect(note).to_have_text(
+        "This leaves Denver 4h 5m before DL1200 lands there. Check the date, or save it as it is."
+    )
+    tomorrow = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 86400))
+    f(r2, "date").fill(tomorrow)
+    expect(r2.locator(".tf-card--ok")).to_be_visible()
+    expect(note).to_have_count(0)
+    f(r2, "date").fill(TODAY)
+    expect(note).to_be_visible()
+    save(page)
+    expect(page.locator(".tf-saved")).to_be_visible()
+    assert len(stats(api)["last_post"]["out"]) == 2
 
 
 def test_mixed_rows_in_one_trip(page, api):
@@ -238,7 +275,9 @@ def test_empty_extra_row_ignored_half_filled_row_blocks(page, api):
     type_flight(row(page), "DL1200")
     page.click(".tf-add[data-dir=out]")
     r2 = row(page, 1)
-    f(r2, "from").fill("JAX")  # airports hint but no flight number
+    r2.get_by_role("button", name="Airports").click()
+    f(r2, "from").fill("JAX")
+    r2.get_by_role("button", name="Flight number").click()  # an airport but no flight number
     save(page)
     alert = dialog(page).locator(".tf-alert")
     expect(alert).to_contain_text("Leg 2 needs a flight number")
@@ -280,7 +319,7 @@ def test_preview_ok_card(page, api, shot):
     r = row(page)
     type_flight(r, "dl1200")
     card = r.locator(".tf-card--ok")
-    expect(card).to_contain_text("JAX to DEN, 12:15 PM to 4:05 PM, Boeing 737-800")
+    expect(card).to_contain_text("JAX to DEN, 12:15 PM to 4:05 PM your time, Boeing 737-800")
     expect(card.locator(".status")).to_have_text("Verified")
     assert r.locator(".tf-result").get_attribute("role") == "status"
     log = stats(api)["preview_log"][-1]["rows"][0]
@@ -365,6 +404,73 @@ def test_ambiguous_pick_sets_hints_and_repreviews(page, api, shot):
     assert f(r, "from").input_value() == "KATL" and f(r, "to").input_value() == "KDEN"
     last = stats(api)["preview_log"][-1]["rows"][0]
     assert last["from"] == "KATL" and last["to"] == "KDEN"
+
+
+def test_ambiguous_flight_saved_before_the_check_still_offers_the_choice(page, api):
+    open_new(page)
+    set_name(page)
+    r = row(page)
+    f(r, "flight_no").fill("AA100")
+    f(r, "flight_no").press("Enter")  # no time for the live check
+    expect(r.locator(".tf-cands").get_by_role("radio")).to_have_count(2)
+    expect(f(r, "from")).to_be_visible()
+    r.get_by_role("radio", name="ATL to DEN").click()
+    expect(r.locator(".tf-card--ok")).to_contain_text("ATL to DEN")
+    save(page)
+    expect(page.locator(".tf-saved")).to_be_visible()
+
+
+def test_ambiguous_flight_saved_after_a_refused_check_still_offers_the_choice(page, api):
+    page.route("**/api/legs/preview", lambda r: r.fulfill(status=429, json={"detail": "Slow down"}))
+    open_new(page)
+    set_name(page)
+    r = row(page)
+    type_flight(r, "AA100")
+    expect(r).to_contain_text("Too many lookups")
+    page.unroute("**/api/legs/preview")
+    save(page)
+    expect(r.locator(".tf-cands").get_by_role("radio")).to_have_count(2)
+
+
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "tap"])
+def test_the_press_that_leaves_a_field_is_not_lost(browser, server, api, make_page, touch):
+    """The lookup result appears when the field is left and pushes the buttons down."""
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=touch, is_mobile=touch)
+    page = make_page(context=ctx)
+    open_new(page)
+    type_flight(row(page), "DL1200")
+    add = page.locator(".tf-add[data-dir=out]")
+    if touch:
+        add.tap()
+    else:
+        box = add.bounding_box()
+        page.mouse.move(box["x"] + 20, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(150)
+        page.mouse.up()
+    expect(page.locator(".tf-dir[data-dir=out] .tf-row")).to_have_count(2)
+    expect(row(page).locator(".tf-card--ok")).to_be_visible()  # and the lookup still ran
+
+
+def test_tab_follows_the_order_on_screen(page):
+    open_new(page)
+    r = row(page)
+    r.get_by_role("button", name="Airports").click()
+    seen = []
+    for _ in range(3):
+        page.keyboard.press("Tab")
+        seen.append(page.evaluate("document.activeElement.dataset.field"))
+    assert seen == ["from", "to", "date"]
+
+
+def test_an_empty_row_does_not_hide_the_date_note(page):
+    open_new(page)
+    type_flight(row(page), "DL1200")
+    page.click(".tf-add[data-dir=out]")  # left empty: it will not be saved
+    page.click(".tf-ret-toggle")
+    back = row(page, 0, "ret")
+    type_flight(back, "DL1300")
+    expect(back.locator(".alertbar")).to_contain_text("before DL1200 lands there")
 
 
 def test_ambiguous_blocks_submit(page, api):
@@ -646,6 +752,13 @@ def test_edit_of_missing_trip_says_so(page, api):
     assert seeded["trip_id"] == 1
 
 
+def test_remove_question_is_a_small_box_on_a_phone(make_page, api):
+    page = make_page(390, 844)
+    seed_mixed(page, api)
+    page.click("[data-remove]")
+    assert page.locator("dialog[open]").bounding_box()["height"] < 420
+
+
 def test_remove_flow(page, api, shot):
     seed_mixed(page, api)
     page.click("[data-remove]")
@@ -715,12 +828,11 @@ def test_mobile_390_layout(make_page, shot):
     row(page, 0, "ret").get_by_role("button", name="Airports").click()
     res = no_horizontal_overflow(page)
     assert res["page"] and res["dialog"] and not res["over"], res
-    # flight and date share a line, From and To share the next
-    a = f(row(page, 0), "flight_no").bounding_box()
-    b = f(row(page, 0), "date").bounding_box()
-    c = f(row(page, 0), "from").bounding_box()
-    e = f(row(page, 0), "to").bounding_box()
-    assert abs(a["y"] - b["y"]) < 2 and abs(c["y"] - e["y"]) < 2 and c["y"] > a["y"] + a["height"]
+    # flight and date share a line; From and To share one, with the date under them
+    a, b = (f(row(page, 0), n).bounding_box() for n in ("flight_no", "date"))
+    assert abs(a["y"] - b["y"]) < 2
+    c, e, g = (f(row(page, 0, "ret"), n).bounding_box() for n in ("from", "to", "date"))
+    assert abs(c["y"] - e["y"]) < 2 and g["y"] > c["y"] + c["height"]
     # actions bar stays on screen while the body scrolls
     save_box = dialog(page).locator(".tf-save").bounding_box()
     assert save_box["y"] + save_box["height"] <= 844 and save_box["height"] >= 44

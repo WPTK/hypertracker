@@ -1,8 +1,11 @@
 """Everyone on the board keeps one colour: assigned once, reused only when all are taken."""
 
 import pytest
+from fastapi.testclient import TestClient
+from helpers import day, seed_airports
 
 from app import config, db, lifecycle
+from app.main import app
 
 
 @pytest.fixture
@@ -46,3 +49,16 @@ def test_board_payload_carries_the_color(conn):
     post(conn, "b")
     conn.commit()
     assert {t["owner_name"]: t["color"] for t in lifecycle.active_trips_sync()} == {"a": 0, "b": 1}
+
+
+def test_posting_a_trip_gives_the_person_a_color(tmp_path, monkeypatch):
+    """Through the real API: the tests above call assign_color themselves."""
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "api.db"))
+    monkeypatch.setattr(config, "OPEN_BOARD", True)
+    with TestClient(app) as client:
+        seed_airports()
+        for name in ("Ana", "Ben"):
+            body = {"name": name, "out": [{"from": "JAX", "to": "DEN", "date": day(5)}], "ret": []}
+            assert client.post("/api/trips", json=body).status_code == 200
+        got = {t["owner_name"]: t["color"] for t in client.get("/api/trips").json()["trips"]}
+    assert got == {"Ana": 0, "Ben": 1}

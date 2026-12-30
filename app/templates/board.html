@@ -8,10 +8,18 @@
 <base href="{{ base_path }}/">
 <title>Hypertracker</title>
 <link rel="icon" href="data:,">
-<meta name="description" content="Who is flying where, and when they land.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Hypertracker">
+<meta property="og:url" content="{{ public_url }}/">
+<meta property="og:image" content="{{ public_url }}/static/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Hypertracker painted on a runway at sunset">
+<meta name="twitter:card" content="summary_large_image">
 <script src="{{ assets }}/js/theme-init.js"></script>
 <link rel="preload" href="{{ assets }}/fonts/OverusedGrotesk-Bold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{{ assets }}/css/theme.css">
+{% for js in ("trips", "format", "api", "identity", "tripForm") %}<link rel="modulepreload" href="{{ assets }}/js/{{ js }}.js">
+{% endfor %}<link rel="stylesheet" href="{{ assets }}/css/theme.css">
 <link rel="stylesheet" href="{{ assets }}/css/app.css">
 <link rel="stylesheet" href="{{ assets }}/css/map.css">
 <link rel="stylesheet" href="{{ assets }}/css/form.css">
@@ -67,33 +75,30 @@
   </div>
 
   {% if not gated %}
-  <div id="boardPanel" aria-busy="true">
-    <section class="next" id="next" aria-labelledby="nextTitle" hidden></section>
-    <div class="wrap">
-      <div class="filters" id="filters" hidden>
-        <div class="filters__people" id="people" role="group" aria-label="Show trips by"></div>
-        <button type="button" class="chip" id="clearFilter" hidden>Clear</button>
-        <p class="filters__status" id="filterStatus" role="status"></p>
-        <div class="seg seg--time" id="timeMode" role="group" aria-label="Show times in">
-          <button type="button" class="chip" data-mode="mine" aria-pressed="true">My time</button>
-          <button type="button" class="chip" data-mode="airport" aria-pressed="false">Airport time</button>
-          <button type="button" class="chip" data-mode="utc" aria-pressed="false">UTC</button>
-        </div>
+  <div class="skeleton" id="loading" aria-hidden="true"></div>
+  <section class="next" id="next" aria-labelledby="nextTitle" hidden></section>
+  <div class="wrap" id="content" hidden>
+    <div class="filters" id="filters" hidden>
+      <div class="filters__people" id="people" role="group" aria-label="Show trips by"></div>
+      <button type="button" class="chip" id="clearFilter" hidden>Clear</button>
+      <p class="filters__status" id="filterStatus" role="status"></p>
+      <div class="seg seg--time" id="timeMode" role="group" aria-label="Show times in">
+        <button type="button" class="chip" data-mode="mine" aria-pressed="true">My time</button>
+        <button type="button" class="chip" data-mode="airport" aria-pressed="false">Airport time</button>
+        <button type="button" class="chip" data-mode="utc" aria-pressed="false">UTC</button>
       </div>
+    </div>
+    <div id="boardPanel" aria-busy="true">
       <h2 class="sr-only">Calendar</h2>
       <div class="calendar" id="calendar" hidden></div>
       <h2 class="sr-only">Trips</h2>
-      <div id="board">
-        <div class="skeleton" aria-hidden="true"></div>
-        <div class="skeleton" aria-hidden="true"></div>
-      </div>
+      <div id="board"></div>
       <p class="stamp" id="stamp"></p>
     </div>
+    <section id="mapPanel" aria-label="Map of flights" hidden>
+      <div id="map"></div>
+    </section>
   </div>
-
-  <section class="wrap" id="mapPanel" aria-label="Map of flights" hidden>
-    <div id="map"></div>
-  </section>
   {% endif %}
 </main>
 

@@ -106,7 +106,10 @@ def _live_state(leg: dict, now_dt: dt.datetime) -> str | None:
 def _effective_live_state(leg: dict, fs: dict, now_dt: dt.datetime) -> str | None:
     """The state the board and the map colour by. airplanes.live wins when it sees the
     plane; otherwise AeroDataBox's "en route" counts, because polar and oceanic legs have
-    almost no ADS-B coverage and would sit on "scheduled" for the whole flight."""
+    almost no ADS-B coverage and would sit on "scheduled" for the whole flight. A cancelled
+    flight has no live state: the plane seen under its callsign is doing something else."""
+    if fs.get("state") == flightstatus.CANCELLED:
+        return None
     state = _live_state(leg, now_dt)
     if state is not None or fs.get("state") != flightstatus.AIRBORNE:
         return state
@@ -125,6 +128,12 @@ def shape_trip(trip_row: dict, leg_rows: list, cities: dict | None = None) -> di
     for r in leg_rows:
         l = dict(r)
         fs = flightstatus.get(l) or {}
+        live_state = _effective_live_state(l, fs, now_dt)
+        # "En route" is only as good as the last answer, and we stop asking a while after the
+        # arrival time. Without this a flight nobody reported down would stay up for days.
+        status = fs.get("state")
+        if status == flightstatus.AIRBORNE and live_state != "airborne":
+            status = None
         item = {
             "direction": l["direction"],
             "seq": l["seq"],
@@ -155,8 +164,8 @@ def shape_trip(trip_row: dict, leg_rows: list, cities: dict | None = None) -> di
             "resolved": bool(l["resolved"]),
             "manual": bool(l["manual"]),
             "unverified": bool(l.get("unverified")),
-            "live_state": _effective_live_state(l, fs, now_dt),
-            "flight_status": fs.get("state"),
+            "live_state": live_state,
+            "flight_status": status,
             "dep_utc_est": fs.get("dep_utc_est"),
             "arr_utc_est": fs.get("arr_utc_est"),
             "fa_url": fa_url(l["callsign"], l["flight_no"]),

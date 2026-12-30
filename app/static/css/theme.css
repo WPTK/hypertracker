@@ -4,7 +4,7 @@
    Dark is the default with no attribute; light is data-theme="light".
    Every pair below is checked by tools/contrast_check.py (4.5:1 text, 3:1 borders). */
 
-@font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Roman.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Overused Grotesk"; src: url("../fonts/OverusedGrotesk-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 
@@ -74,9 +74,13 @@
 .c-5 { --t: var(--p6); --on: var(--p6-on); }
 /* The three light fills of the dark theme need thinner tints to keep white text readable. */
 :root:not([data-theme="light"]) :is(.c-2, .c-3, .c-5) { --mix: 20%; --mix2: 40%; }
-:is(.c-0, .c-1, .c-2, .c-3, .c-4, .c-5) {
-  --ground: color-mix(in srgb, var(--t) var(--mix), var(--card));
-  --strip: color-mix(in srgb, var(--t) var(--mix2), var(--card));
+/* Browsers without color-mix (before 2023) get plain grounds. The names keep their color. */
+:is(.c-0, .c-1, .c-2, .c-3, .c-4, .c-5) { --ground: var(--card); --strip: var(--line-faint); }
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  :is(.c-0, .c-1, .c-2, .c-3, .c-4, .c-5) {
+    --ground: color-mix(in srgb, var(--t) var(--mix), var(--card));
+    --strip: color-mix(in srgb, var(--t) var(--mix2), var(--card));
+  }
 }
 
 /* ===== Base ===== */
@@ -94,7 +98,6 @@ body {
 h1, h2, h3, h4, p { margin: 0; }
 h1, h2, h3, h4 { font-weight: 700; line-height: 1.15; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-a:hover { background: var(--hover); }
 button, input { font: inherit; letter-spacing: inherit; }
 .wrap { width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter); }
 [hidden] { display: none !important; }
@@ -124,7 +127,6 @@ main:focus { outline: none; }
 .nav__admin { font-size: 14px; color: var(--text-1); }
 
 .theme-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 10px; border: 1px solid var(--line-control); background: transparent; color: var(--text-0); font-size: 14px; cursor: pointer; }
-.theme-toggle:hover { background: var(--hover); }
 .theme-toggle__track { position: relative; width: 40px; height: 22px; border: 1px solid var(--line-control); }
 .theme-toggle__thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; background: var(--text-0); }
 :root[data-theme="light"] .theme-toggle__thumb { left: 20px; }
@@ -138,10 +140,8 @@ main:focus { outline: none; }
   font-size: 15px; font-weight: 600; line-height: 1.2;
   text-decoration: none; white-space: nowrap; cursor: pointer;
 }
-.btn:hover, .chip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .btn[disabled] { cursor: not-allowed; border-style: dashed; background: transparent; color: var(--text-1); }
 .btn--primary { background: var(--text-0); color: var(--page); }
-.btn--primary:hover { background-image: none; background: var(--text-1); }
 .btn--ghost { background: transparent; border-color: transparent; }
 .btn--danger { border-color: var(--danger); color: var(--danger); }
 .btn--sm { min-height: 36px; padding: 5px 14px; font-size: 14px; }
@@ -182,6 +182,20 @@ main:focus { outline: none; }
 dialog.dialog { margin: auto; padding: 0; border: 0; background: var(--card); color: var(--text-0); }
 dialog.dialog::backdrop { background: var(--backdrop); }
 
+/* High contrast modes replace fills. Keep the ones that say who, and which button is pressed. */
+@media (forced-colors: active) {
+  :is(.swatch, .lane, .track, .track__done, .status, .next, .trip__who, .map__name, .theme-toggle__thumb) { forced-color-adjust: none; }
+  :is(.chip, .tok, .tf-seg__btn, .map__trip, .map__code, .day__n)[aria-pressed="true"], [aria-pressed="true"] > .map__code { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+
 @media (pointer: coarse) {
   .btn, .btn--sm, .chip, .theme-toggle { min-height: 44px; min-width: 44px; }
+}
+
+/* Only where something can hover: on a phone the last thing tapped would stay lit. */
+@media (hover: hover) {
+  a:hover { background: var(--hover); }
+  .theme-toggle:hover { background: var(--hover); }
+  .btn:hover, .chip:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+  .btn--primary:hover { background-image: none; background: var(--text-1); }
 }

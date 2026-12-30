@@ -26,8 +26,9 @@ browser ──HTTP──> reverse proxy ──> FastAPI (app/) ──> SQLite (d
 | `app/netutil.py` | `client_ip` with `TRUSTED_PROXY` handling |
 | `app/db.py` | Connection helper, schema, migrations |
 | `app/templates/board.html` | Page shell; config in a JSON script block |
-| `app/static/js/` | `main.js`, `api.js`, `identity.js`, `map.js`, `tripForm.js` |
-| `app/static/css/`, `wptk/`, `vendor/leaflet/` | Styles, vendored design system, vendored Leaflet |
+| `app/static/js/` | `main.js` (page), `trips.js` (what to show, no DOM), `format.js` (clocks and labels), `map.js`, `land.js`, `tripForm.js`, `identity.js`, `api.js` |
+| `app/static/css/` | `theme.css` (tokens, controls), `app.css`, `map.css`, `form.css` |
+| `app/static/fonts/` | Overused Grotesk, with its license |
 | `scripts/update_airports.py` | Load OurAirports into `airports` |
 
 ## Request flows
@@ -113,7 +114,7 @@ Live state is not stored: it is an in-memory map owned by `airplaneslive`.
 | Several legs match | Status `ambiguous` with candidates; save refused until picked |
 | airplanes.live down | Last known live state kept; board unaffected |
 | Resolve exceeds `RESOLVE_DEADLINE` | Remaining rows return `upstream_unavailable` |
-| Map tiles or Leaflet fail | Visible message in the map pane; board continues |
+| Map module fails to load | Visible message in the map pane; board continues |
 | Board poll fails (client) | Old data kept, stale banner shown |
 | Housekeeping error | Logged with traceback; loop continues |
 | Trip deleted during an edit | 404, not 500 |

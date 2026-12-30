@@ -18,9 +18,9 @@
 .next__title { margin-bottom: 6px; font-size: 16px; font-weight: 600; }
 .next__who { font-size: 52px; font-weight: 700; line-height: 1.05; letter-spacing: -0.04em; overflow-wrap: anywhere; }
 .next__rel { margin-top: 6px; font-size: 20px; font-weight: 600; }
-.next__route { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; column-gap: clamp(14px, 3vw, 36px); align-items: center; }
+.next__route { display: grid; grid-template-columns: minmax(0, auto) minmax(40px, 1fr) minmax(0, auto); column-gap: clamp(14px, 3vw, 36px); align-items: center; }
 .next__code { font-size: clamp(54px, 10vw, 132px); font-weight: 600; line-height: 0.95; letter-spacing: -0.05em; padding-right: 0.05em; }
-.next__end { align-self: start; margin-top: 4px; line-height: 1.35; }
+.next__end { align-self: start; margin-top: 4px; line-height: 1.35; overflow-wrap: anywhere; }
 .next__end strong { display: block; font-size: 22px; font-weight: 700; }
 .next__end span { display: block; }
 .next__mid { text-align: center; }
@@ -30,14 +30,15 @@
 
 /* The line between two airports: a label above it, and how far along the flight is. */
 .track { position: relative; height: 2px; background: currentColor; }
-.track__label { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: 14px; line-height: 1.2; }
+.track__label { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; font-size: 14px; line-height: 1.2; white-space: nowrap; }
 .track__done { position: absolute; left: 0; top: -4px; height: 10px; background: currentColor; }
 
 /* ===== Filters ===== */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 22px; padding-bottom: 16px; }
-.filters__people { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters__people { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.filters__people .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .filters__status { font-size: 15px; color: var(--text-1); }
-.seg { display: flex; }
+.seg { display: flex; flex-wrap: wrap; }
 .seg .chip + .chip { margin-left: -1px; }
 .seg--time { margin-left: auto; }
 
@@ -52,7 +53,6 @@
 .day__n { align-self: flex-start; margin: 2px 0 1px; padding: 0 6px; border: 0; background: transparent; color: var(--text-1); font-size: 14px; line-height: 20px; text-align: left; }
 button.day__n { color: var(--text-0); font-weight: 700; cursor: pointer; }
 button.day__n::after { content: ""; position: absolute; inset: 0; }
-button.day__n:hover::after { background: var(--hover); }
 button.day__n:focus-visible { outline: none; }
 button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-offset: -1px; z-index: 2; }
 .day--today .day__n { background: var(--text-0); color: var(--page); font-weight: 700; }
@@ -63,12 +63,11 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
 
 /* ===== Trips: a solid block for the person, their flights beside it ===== */
 .trip { container: trip / inline-size; margin-bottom: 28px; background: var(--ground); }
-.trip__in { display: grid; grid-template-columns: 236px minmax(0, 1fr); }
-.trip__who { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; background: var(--t); color: var(--on); }
-.trip__who h3 { font-size: 42px; line-height: 1; letter-spacing: -0.04em; overflow-wrap: anywhere; }
+.trip__who { display: flex; flex-flow: row wrap; align-items: baseline; gap: 4px 20px; padding: 14px 16px; background: var(--t); color: var(--on); }
+.trip__who h3 { font-size: 36px; line-height: 1; letter-spacing: -0.04em; overflow-wrap: anywhere; }
 .trip__dates { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
-.trip__route { font-size: 17px; line-height: 1.35; }
-.trip__tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.trip__route { min-width: 0; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+.trip__tools { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-self: center; }
 .trip__tools .btn { border-color: currentColor; background: transparent; color: inherit; }
 .trip__dirs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 18px 20px; padding: 18px 20px 20px; }
 .trip__dirs h4 { margin-bottom: 10px; font-size: 20px; letter-spacing: -0.015em; }
@@ -78,16 +77,16 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
 /* ===== One flight ===== */
 .leg { background: var(--card); }
 .leg__top { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 40px; padding: 4px 16px; background: var(--strip); font-weight: 700; }
-.leg__mid { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; column-gap: 16px; padding: 14px 16px 12px; }
+.leg__mid { display: grid; grid-template-columns: minmax(0, auto) minmax(40px, 1fr) minmax(0, auto); column-gap: 16px; padding: 14px 16px 12px; }
 .leg__end--to { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
 .leg__mid .track { margin-top: 20px; color: var(--t); }
 .leg__mid .track__label { color: var(--text-0); }
 .tok { display: block; margin: 0 -4px; padding: 0 4px; border: 0; background: transparent; color: inherit; font-size: 40px; font-weight: 700; line-height: 40px; letter-spacing: -0.04em; cursor: pointer; }
-.tok:hover { background: var(--hover); }
 .tok[aria-pressed="true"] { background: var(--text-0); color: var(--page); }
 .leg__time { margin-top: 4px; font-size: 18px; font-weight: 700; line-height: 1.25; }
+.leg__time s, .next__end s { font-weight: 400; text-decoration-thickness: 2px; }
 .leg__late { font-size: 15px; font-weight: 700; }
-.leg__city { font-size: 15px; color: var(--text-1); }
+.leg__city { font-size: 15px; color: var(--text-1); overflow-wrap: anywhere; }
 .leg__note { padding: 16px; }
 .leg__foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; min-height: 40px; margin: 0 16px; padding: 5px 0; border-top: 1px solid var(--line-faint); font-size: 15px; color: var(--text-1); }
 
@@ -99,17 +98,21 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
 .stamp { padding-bottom: 40px; font-size: 14px; color: var(--text-1); }
 
 /* ===== Loading, empty, error ===== */
-.skeleton { height: 220px; margin-bottom: 28px; background: var(--card); }
+/* Stands in for everything under the page head and is swapped for it in one step, so nothing jumps. */
+.skeleton { height: 100vh; background: linear-gradient(var(--card), var(--card)) no-repeat 0 0 / 100% 228px; }
 .empty { margin-bottom: 28px; padding: 32px; background: var(--card); }
 .empty h2 { margin-bottom: 16px; font-size: 28px; font-weight: 600; letter-spacing: -0.03em; }
 
-/* ===== Narrower ===== */
-@container trip (max-width: 1040px) {
-  .trip__in { grid-template-columns: minmax(0, 1fr); }
-  .trip__who { flex-flow: row wrap; align-items: baseline; gap: 4px 20px; padding: 14px 16px; }
-  .trip__who h3 { font-size: 36px; }
-  .trip__tools { margin: 0 0 0 auto; align-self: center; }
+/* ===== Room for the name beside the flights. Stacked is the default, so a browser without
+   container queries gets the layout that fits everywhere. ===== */
+@container trip (min-width: 1041px) {
+  .trip__in { display: grid; grid-template-columns: 236px minmax(0, 1fr); }
+  .trip__who { flex-flow: column; align-items: flex-start; gap: 12px; padding: 20px; }
+  .trip__who h3 { font-size: 42px; }
+  .trip__tools { margin: 4px 0 0; align-self: auto; }
 }
+
+/* ===== Narrower ===== */
 @media (max-width: 760px) {
   .nav__sep, .nav__here, .theme-toggle__text { display: none; }
   .head { padding-top: 16px; padding-bottom: 16px; }
@@ -123,4 +126,10 @@ button.day__n:focus-visible::after { outline: 3px solid var(--text-0); outline-o
   .month { padding: 14px 12px; }
   .trip__dirs { padding: 14px 12px; }
   .trip__who { padding: 14px 12px; }
+}
+
+/* Only where something can hover: on a phone the last thing tapped would stay lit. */
+@media (hover: hover) {
+  button.day__n:hover::after { background: var(--hover); }
+  .tok:hover { background: var(--hover); }
 }

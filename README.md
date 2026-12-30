@@ -14,10 +14,13 @@ front end. No bot, no build step.
 - Or enter airports by hand. Manual legs never touch a paid API.
 - Optional Discord sign-in (plain OAuth, no bot). Without it, the browser keeps a
   private manage token for each trip you add.
-- Route map (Leaflet over OpenStreetMap tiles) with great-circle arcs. If tiles or
-  Leaflet fail to load, the board still works and the map says so.
+- A calendar of who is away when, and a color for each person on the board, calendar
+  and map.
+- Times in your own zone, each airport's, or UTC.
+- Route map with great-circle arcs, drawn in the browser. It frames the routes on
+  show and loads nothing from other sites.
 - Live status per leg: airborne or on ground, from a background poller.
-- Midnight and Daylight themes, built on the WPTK Design System (Midnight Modern).
+- Dark and light themes, built on WPTK Bell.
 - Trips tidy themselves: hidden after they end, deleted three days later.
 
 ## How it works
@@ -181,7 +184,7 @@ the pieces fit.
   at `none` unless a proxy you control sits in front, and make that proxy
   overwrite the forwarding headers.
 - A strict Content-Security-Policy is sent: same-origin scripts and styles only,
-  no inline scripts, images also from OpenStreetMap tiles.
+  no inline scripts, nothing loaded from other sites.
 - Manage links use a URL fragment (`#manage=<trip>.<token>`), which browsers never
   send to the server, so it stays out of access logs. The server stores only a
   hash of each manage token.
@@ -194,13 +197,11 @@ the pieces fit.
 - **airplanes.live**: free API for non-commercial use, about one request per
   second. Live status only.
 - **FlightAware**: outbound links only.
-- **Map tiles**: (c) [OpenStreetMap](https://www.openstreetmap.org/copyright)
-  contributors. The board loads standard tiles directly from OpenStreetMap, which
-  is acceptable only for light, friends-scale use under the
-  [tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
-  Attribution is shown on the map. If your board grows, switch to a tile provider
-  you are licensed to use.
-- **Leaflet**: BSD-2-Clause, vendored in `app/static/vendor/leaflet/`.
+- **Map outline**: [Natural Earth](https://www.naturalearthdata.com/) 1:10m land, public
+  domain, simplified in `app/static/js/land.js`.
+- **Typeface**: [Overused Grotesk](https://github.com/RandomMaerks/Overused-Grotesk) by
+  RandomMaerks, SIL Open Font License 1.1, in `app/static/fonts/` with its license.
+  Unmodified files from release v0.5-alpha.2.
 
 This is a personal, non-commercial project. Check each provider's terms before
 other use.
@@ -214,4 +215,3 @@ other use.
 - Identity for anonymous users is per browser. Clearing site data loses it unless
   you saved the manage link. The browser keeps a secret (stored hashed on the server)
   that proves it owns its name group, so grouping survives trips being removed or purged.
-- The map needs internet access for tiles.
