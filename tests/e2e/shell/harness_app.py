@@ -212,7 +212,7 @@ async def csp(request: Request, call_next):
 def render(gated=False):
     user = STATE["user"]
     return env.get_template("board.html").render(
-        user=user, is_admin=STATE["admin"], discord_enabled=True, gated=gated, base_path=""
+        user=user, is_admin=STATE["admin"], discord_enabled=True, gated=gated, base_path="", assets="static"
     )
 
 

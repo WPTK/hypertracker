@@ -97,6 +97,7 @@ def get_conn():
 def init_db():
     with get_conn() as conn:
         migrate(conn)
+        assign_missing_colors(conn)
 
 
 # ---------------- numbered migrations (PRAGMA user_version) ----------------
@@ -180,14 +181,8 @@ def _m3_identities(conn):
 
 
 def _m4_person_colors(conn):
-    """v4: one board colour per person, kept for good so nobody changes colour
-    between visits. Existing people get theirs in the order they first posted."""
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS person_colors ( owner_id TEXT PRIMARY KEY, color    INTEGER NOT NULL)"
-    )
-    owners = conn.execute("SELECT owner_id FROM trips GROUP BY owner_id ORDER BY MIN(created_at), MIN(id)")
-    for r in owners.fetchall():
-        assign_color(conn, r["owner_id"])
+    """v4: the board colour of each person (filled in by assign_missing_colors)."""
+    conn.execute("CREATE TABLE person_colors (owner_id TEXT PRIMARY KEY, color INTEGER NOT NULL)")
 
 
 MIGRATIONS = [(1, _m1_base_schema), (2, _m2_lifecycle), (3, _m3_identities), (4, _m4_person_colors)]
@@ -242,6 +237,17 @@ def assign_color(conn, owner_id: str) -> None:
             used[r["color"]] = r["n"]
     color = min(used, key=lambda c: (used[c], c))
     conn.execute("INSERT INTO person_colors (owner_id, color) VALUES (?,?)", (owner_id, color))
+
+
+def assign_missing_colors(conn) -> None:
+    """Colour everyone who has a trip but no colour, in the order they first posted. Runs at
+    every start, so trips added by a release that knew nothing of colours are covered too."""
+    owners = conn.execute(
+        "SELECT owner_id FROM trips WHERE owner_id NOT IN (SELECT owner_id FROM person_colors) "
+        "GROUP BY owner_id ORDER BY MIN(created_at), MIN(id)"
+    ).fetchall()
+    for r in owners:
+        assign_color(conn, r["owner_id"])
 
 
 # --- caches ---

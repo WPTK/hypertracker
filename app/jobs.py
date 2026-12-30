@@ -56,6 +56,16 @@ def prune_stale_identities() -> int:
         ).rowcount
 
 
+def prune_person_colors() -> int:
+    """Colours of people with no trips, once their user or identity row is gone too."""
+    with db.get_conn() as conn:
+        return conn.execute(
+            "DELETE FROM person_colors WHERE owner_id NOT IN (SELECT owner_id FROM trips) "
+            "AND owner_id NOT IN (SELECT discord_id FROM users) "
+            "AND owner_id NOT IN (SELECT id FROM identities)"
+        ).rowcount
+
+
 def housekeeping_once() -> dict:
     """One pass of all housekeeping. Each step is isolated: a failure in one is
     logged and the others still run."""
@@ -76,6 +86,10 @@ def housekeeping_once() -> dict:
         counts["identities"] = prune_stale_identities()
     except Exception:
         log.exception("housekeeping: pruning stale identities failed")
+    try:
+        prune_person_colors()
+    except Exception:
+        log.exception("housekeeping: pruning person colors failed")
     log.info(
         "housekeeping: purged %d trips, %d flight_cache + %d aircraft_cache rows, %d orphan users, "
         "%d stale identities",

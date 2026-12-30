@@ -70,6 +70,22 @@ def test_housekeeping_deletes_only_stale_tripless_identities(caplog):
     assert any("1 stale identities" in r.getMessage() for r in caplog.records)
 
 
+def test_a_color_is_forgotten_with_the_person():
+    with db.get_conn() as c:
+        c.execute("INSERT INTO users VALUES ('discord','d',NULL,?)", (T0 - 1 * D,))
+        c.execute("INSERT INTO identities VALUES ('m_known','h',?,?)", (T0 - D, T0 - D))
+        for owner in ("discord", "m_known", "m_owns", "m_gone"):
+            c.execute("INSERT INTO person_colors VALUES (?, 0)", (owner,))
+    add_trip(T0 + D, owner="m_owns")
+    jobs.housekeeping_once()
+    with db.get_conn() as c:
+        assert {r[0] for r in c.execute("SELECT owner_id FROM person_colors")} == {
+            "discord",
+            "m_known",
+            "m_owns",
+        }
+
+
 def test_housekeeping_logs_exceptions_and_continues(monkeypatch, caplog):
     def boom():
         raise RuntimeError("disk on fire")

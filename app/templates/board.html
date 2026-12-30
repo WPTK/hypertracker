@@ -9,12 +9,12 @@
 <title>Hypertracker</title>
 <link rel="icon" href="data:,">
 <meta name="description" content="Who is flying where, and when they land.">
-<script src="static/js/theme-init.js"></script>
-<link rel="preload" href="static/fonts/OverusedGrotesk-Bold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="static/css/theme.css">
-<link rel="stylesheet" href="static/css/app.css">
-<link rel="stylesheet" href="static/css/map.css">
-<link rel="stylesheet" href="static/css/form.css">
+<script src="{{ assets }}/js/theme-init.js"></script>
+<link rel="preload" href="{{ assets }}/fonts/OverusedGrotesk-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ assets }}/css/theme.css">
+<link rel="stylesheet" href="{{ assets }}/css/app.css">
+<link rel="stylesheet" href="{{ assets }}/css/map.css">
+<link rel="stylesheet" href="{{ assets }}/css/form.css">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to the board</a>
@@ -99,6 +99,6 @@
 <div class="sr-only" id="liveMsg" role="status" aria-live="polite"></div>
 
 <script type="application/json" id="app-config">{{ {"user": ({"id": user.id, "name": user.name} if user else none), "isAdmin": (is_admin or false), "discordEnabled": (discord_enabled or false), "gated": (gated or false), "basePath": base_path}|tojson }}</script>
-<script type="module" src="static/js/main.js"></script>
+<script type="module" src="{{ assets }}/js/main.js"></script>
 </body>
 </html>
