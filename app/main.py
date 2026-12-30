@@ -275,7 +275,10 @@ def _is_configured() -> bool:
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
     user = auth.current_user(request)
-    ctx = {"user": user, "base_path": _base(request), "assets": ASSETS}
+    # Link previews need whole addresses. The picture's stays the same across releases, because
+    # links shared earlier keep asking for it.
+    public_url = config.BASE_URL.rstrip("/")
+    ctx = {"user": user, "base_path": _base(request), "assets": ASSETS, "public_url": public_url}
     # The board is gated only when OPEN_BOARD is off and nobody is logged in.
     ctx["gated"] = not user and not config.OPEN_BOARD
     ctx["is_admin"] = auth.is_admin(user)

@@ -578,3 +578,12 @@ def test_aerodatabox_en_route_colours_the_leg_when_airplanes_live_sees_nothing(c
         assert leg()["live_state"] is None
     finally:
         flightstatus.reset()
+
+
+def test_a_shared_link_shows_the_picture(client, monkeypatch):
+    monkeypatch.setattr(config, "BASE_URL", "https://board.example/ht/")
+    page = client.get("/").text
+    assert '<meta property="og:image" content="https://board.example/ht/static/img/social.png">' in page
+    r = client.get("/static/img/social.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert (int.from_bytes(r.content[16:20]), int.from_bytes(r.content[20:24])) == (1200, 630)

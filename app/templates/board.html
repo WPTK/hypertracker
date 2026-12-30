@@ -8,7 +8,14 @@
 <base href="{{ base_path }}/">
 <title>Hypertracker</title>
 <link rel="icon" href="data:,">
-<meta name="description" content="Who is flying where, and when they land.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Hypertracker">
+<meta property="og:url" content="{{ public_url }}/">
+<meta property="og:image" content="{{ public_url }}/static/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Hypertracker painted on a runway at sunset">
+<meta name="twitter:card" content="summary_large_image">
 <script src="{{ assets }}/js/theme-init.js"></script>
 <link rel="preload" href="{{ assets }}/fonts/OverusedGrotesk-Bold.woff2" as="font" type="font/woff2" crossorigin>
 {% for js in ("trips", "format", "api", "identity", "tripForm") %}<link rel="modulepreload" href="{{ assets }}/js/{{ js }}.js">
