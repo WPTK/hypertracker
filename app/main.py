@@ -102,7 +102,22 @@ app.add_middleware(
     # Mark the session cookie Secure whenever the public URL is https.
     https_only=config.BASE_URL.startswith("https"),
 )
-app.mount("/static", StaticFiles(directory=str(config.BASE_DIR / "app" / "static")), name="static")
+STATIC_DIR = config.BASE_DIR / "app" / "static"
+
+
+def _assets_path() -> str:
+    """static/<hash of every file in it>. A CDN in front may keep files for hours whatever
+    Cache-Control says, so a release has to change their address: otherwise a new page
+    runs with last release's scripts. Modules import each other relatively and follow along."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in STATIC_DIR.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(STATIC_DIR).as_posix().encode() + b"\0" + path.read_bytes())
+    return f"static/{digest.hexdigest()[:12]}"
+
+
+ASSETS = _assets_path()
+app.mount(f"/{ASSETS}", StaticFiles(directory=str(STATIC_DIR)), name="assets")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 app.include_router(preview.router)
 
@@ -257,7 +272,7 @@ def _is_configured() -> bool:
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
     user = auth.current_user(request)
-    ctx = {"user": user, "base_path": _base(request)}
+    ctx = {"user": user, "base_path": _base(request), "assets": ASSETS}
     # The board is gated only when OPEN_BOARD is off and nobody is logged in.
     ctx["gated"] = not user and not config.OPEN_BOARD
     ctx["is_admin"] = auth.is_admin(user)

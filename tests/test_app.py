@@ -5,6 +5,7 @@ Manual-airport rows never touch the resolver; flight rows go through the
 `fake_resolver` fixture, so the suite runs offline."""
 
 import datetime as dt
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -449,6 +450,28 @@ def test_find_airport_iata_lookup_is_deterministic():
     )
     for _ in range(3):
         assert db.find_airport("ZZZ")["ident"] == "KAAA"
+
+
+def test_page_and_its_files_change_address_together(client, monkeypatch, tmp_path):
+    page = client.get("/").text
+    links = re.findall(r'(?:href|src)="(static/[^"]+)"', page)
+    assert len(links) >= 8
+    for link in links:
+        assert link.startswith(main_mod.ASSETS + "/"), (
+            link
+        )  # nothing a CDN could still hold from last release
+        assert client.get("/" + link).status_code == 200, link
+    # modules only import relatively, so the version in the address reaches every one of them
+    for js in (main_mod.STATIC_DIR / "js").glob("*.js"):
+        for target in re.findall(
+            r"""\b(?:from\s+|import\s*\(\s*)['"]([^'"\n]+\.js)['"]""", js.read_text(encoding="utf-8")
+        ):
+            assert target.startswith("./"), (js.name, target)
+    (tmp_path / "a.js").write_text("1")
+    monkeypatch.setattr(main_mod, "STATIC_DIR", tmp_path)
+    first = main_mod._assets_path()
+    (tmp_path / "a.js").write_text("2")
+    assert main_mod._assets_path() != first
 
 
 def test_security_headers_present(client):
